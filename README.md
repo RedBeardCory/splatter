@@ -21,6 +21,7 @@ npm run build      # production build in dist/ (static files, host anywhere)
 - **Branches**: fork main to try a plan out, then commit it back. Items changed on both sides are shown as conflicts for you to resolve.
 - **History**: every change is logged with author and time. Undo/redo (Ctrl+Z / Ctrl+Shift+Z) survive reloads.
 - **Export / import**: a versioned JSON file (`schemaVersion`). Old files are upgraded through `src/exchange/migrations.ts`.
+- **Offline and installable**: a service worker (`vite-plugin-pwa`) caches the built app, so it opens without a network and can be installed from the browser. Everything except live sharing works offline. A new version is downloaded in the background and only takes over when you click Reload in the prompt. App icons are made from `public/favicon.svg` at build time (`pwa-assets.config.ts`). Test it with `npm run build` and `npm run preview`: the dev server does not register the service worker.
 - **Live sharing**: the host creates an invite code, the guest replies with a code, and the host pastes it. The host's copy is the source of truth. A public STUN server (Cloudflare by default, configurable in Preferences) helps peers find each other; it never sees roadmap data.
 
 ## Code layout

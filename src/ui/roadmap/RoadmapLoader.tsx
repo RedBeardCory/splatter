@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import type { RoadmapDocument } from '../../document/roadmapDocument'
-import { DamagedRoadmapError } from '../../persistence/storedDocument'
+import { DamagedRoadmapError, NewerVersionRoadmapError } from '../../persistence/storedDocument'
 import { usePreferences } from '../../state/PreferencesContext'
 import { useServices } from '../../state/ServicesContext'
 import { WorkspaceProvider } from '../../state/WorkspaceProvider'
 import { ShareControls } from '../collaboration/ShareControls'
+import { reloadToUpdate } from '../app/reloadToUpdate'
 import { Button } from '../common/Button'
 import { RoadmapScreen } from './RoadmapScreen'
 
@@ -13,6 +14,8 @@ type LoadState =
   | { status: 'ready'; document: RoadmapDocument }
   /** The stored data failed its checks. It is shown, never opened, so it is never saved over either. */
   | { status: 'damaged'; reason: string }
+  /** Saved by a newer version of the app. Like a damaged one it is never opened, so never saved over. */
+  | { status: 'newer' }
 
 interface RoadmapLoaderProps {
   documentId: string
@@ -44,6 +47,7 @@ export function RoadmapLoader({ documentId, onClose, onMissing }: RoadmapLoaderP
       },
       (error: unknown) => {
         if (cancelled) return
+        if (error instanceof NewerVersionRoadmapError) return setLoadState({ status: 'newer' })
         const reason = error instanceof DamagedRoadmapError ? error.message : 'The roadmap could not be read from storage.'
         setLoadState({ status: 'damaged', reason })
       },
@@ -54,6 +58,23 @@ export function RoadmapLoader({ documentId, onClose, onMissing }: RoadmapLoaderP
   }, [documentId, roadmapRepository])
 
   if (loadState.status === 'loading') return <p className="p-6 text-slate-500">Loading…</p>
+  if (loadState.status === 'newer') {
+    return (
+      <div role="alert" className="mx-auto max-w-xl space-y-3 p-6">
+        <h1 className="text-lg font-semibold text-slate-800">Splatter needs to update</h1>
+        <p className="text-sm text-slate-600">
+          This roadmap was saved by a newer version of Splatter than this one. Reload to update the app, then it will open.
+          Nothing has been changed.
+        </p>
+        <div className="flex gap-2">
+          <Button variant="primary" onClick={() => void reloadToUpdate()}>
+            Reload
+          </Button>
+          <Button onClick={onClose}>Back to roadmaps</Button>
+        </div>
+      </div>
+    )
+  }
   if (loadState.status === 'damaged') {
     return (
       <div role="alert" className="mx-auto max-w-xl space-y-3 p-6">
