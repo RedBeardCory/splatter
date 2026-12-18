@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { addEpic } from '../domain/operations/epics'
+import { addEpic, deleteEpic } from '../domain/operations/epics'
+import { addFeature } from '../domain/operations/features'
 import { renameRoadmap } from '../domain/operations/settings'
 import type { Roadmap } from '../domain/types'
 import { createRoadmapDocument, type RoadmapDocument } from '../document/roadmapDocument'
@@ -115,6 +116,108 @@ describe('live sessions', () => {
       changes: [{ collection: 'epics', id: 'bad', before: null, after: { id: 'bad', name: 42 } as never }],
     })
     expect(host.document.branches.main.roadmap.epics).toEqual({})
+    expect(events.rejected).toEqual(['That change was not valid and was ignored.'])
+  })
+
+  it('rejects a guest change to "__proto__" instead of swapping out a collection\'s prototype', async () => {
+    const { host, guest, guestWorkspace } = await startSession()
+    const before = host.document
+
+    // Unchecked entities hidden in a prototype, plus an activity that points at one of them.
+    guest.proposeEdit('main', {
+      id: 'x', kind: 'edit', timestamp: 'now', author: 'x', description: 'Sneaky',
+      changes: JSON.parse(JSON.stringify([
+        { collection: 'teams', id: '__proto__', before: {}, after: { evil: { id: 'evil', name: { not: 'text' } } } },
+        { collection: 'activities', id: 'a1', before: null, after: {
+          id: 'a1', featureId: null, teamId: 'evil', name: 'A', startChunk: 0, chunkSpan: 1, totalPoints: 1, manualAllocation: null, color: '#3366aa',
+        } },
+      ])),
+    })
+
+    expect(host.document).toBe(before)
+    const teams = host.document.branches.main.roadmap.teams
+    expect(Object.getPrototypeOf(teams)).toBe(Object.prototype)
+    expect((teams as Record<string, unknown>).evil).toBeUndefined()
+    expect(guestWorkspace.document.branches.main).toEqual(host.document.branches.main)
+  })
+
+  it.each(['constructor', 'settings'])('rejects a change to the %s id of a collection', async (id) => {
+    const { host, guest } = await startSession()
+    const before = host.document
+    guest.proposeEdit('main', {
+      id: 'x', kind: 'edit', timestamp: 'now', author: 'x', description: 'Odd id',
+      changes: [{ collection: 'epics', id, before: null, after: { id, name: 'Epic', color: '#123456' } }],
+    })
+    expect(host.document).toBe(before)
+  })
+
+  it('ignores undo and edits for branch ids inherited from Object.prototype', async () => {
+    const { host, guest, guestWorkspace } = await startSession()
+    const before = host.document
+    guest.requestUndo('constructor')
+    guest.proposeEdit('constructor', editEntry(guestWorkspace.document, (r) => renameRoadmap(r, 'Renamed')))
+    expect(host.document).toBe(before)
+  })
+
+  it('rejects a guest activity that would make the host draw a billion sprints', async () => {
+    const { host, guest, events } = await startSession()
+    const team = { id: 't1', name: 'Team', defaultCapacity: 10, capacityOverrides: {} }
+    const activity = {
+      id: 'a1', featureId: null, teamId: 't1', name: 'Huge', startChunk: 0, chunkSpan: 1e9, totalPoints: 1, manualAllocation: null, color: '#3366aa',
+    }
+    guest.proposeEdit('main', {
+      id: 'x', kind: 'edit', timestamp: 'now', author: 'x', description: 'Huge',
+      changes: [
+        { collection: 'teams', id: 't1', before: null, after: team },
+        { collection: 'activities', id: 'a1', before: null, after: activity },
+      ],
+    })
+    expect(host.document.branches.main.roadmap.activities).toEqual({})
+    expect(events.rejected).toEqual(['That change was not valid and was ignored.'])
+  })
+
+  it.each(['gone', 'constructor'])('rejects a guest activity whose team "%s" does not exist', async (teamId) => {
+    const { host, guest, events } = await startSession()
+    const activity = {
+      id: 'a1', featureId: null, teamId, name: 'Orphan', startChunk: 0, chunkSpan: 1, totalPoints: 1, manualAllocation: null, color: '#3366aa',
+    }
+    guest.proposeEdit('main', {
+      id: 'x', kind: 'edit', timestamp: 'now', author: 'x', description: 'Orphan',
+      changes: [{ collection: 'activities', id: 'a1', before: null, after: activity }],
+    })
+    expect(host.document.branches.main.roadmap.activities).toEqual({})
+    expect(events.rejected).toEqual(['That change used an item that no longer exists, so it was ignored. Your view has been refreshed.'])
+  })
+
+  it('rejects a guest feature under an epic the host deleted a moment earlier', async () => {
+    const { host, guest, guestWorkspace, events } = await startSession()
+    const recordHostEdit = (operation: (roadmap: Roadmap) => Roadmap, id: string) => {
+      const before = host.document.branches.main.roadmap
+      host.applyAction({
+        type: 'recordEdit', branchId: 'main',
+        entry: { id, kind: 'edit', timestamp: 'now', author: 'Hosty', description: id, changes: diffRoadmaps(before, operation(before)) },
+      })
+    }
+    recordHostEdit((r) => addEpic(r, 'Doomed', '#123456', 'epic-1'), 'add-epic')
+    const staleGuestCopy = guestWorkspace.document
+    recordHostEdit((r) => deleteEpic(r, 'epic-1'), 'delete-epic')
+
+    // The guest's change only adds a feature, so it does not clash with the deletion item by item.
+    guest.proposeEdit('main', editEntry(staleGuestCopy, (r) => addFeature(r, 'epic-1', 'Orphan', 'feature-1')))
+
+    expect(host.document.branches.main.roadmap.features).toEqual({})
+    expect(events.rejected).toHaveLength(1)
+    expect(guestWorkspace.document.branches.main).toEqual(host.document.branches.main)
+  })
+
+  it('rejects a guest change whose "before" value is invalid, as undo would put it back', async () => {
+    const { host, guest, events } = await startSession()
+    const before = host.document
+    guest.proposeEdit('main', {
+      id: 'x', kind: 'edit', timestamp: 'now', author: 'x', description: 'Booby trap',
+      changes: [{ collection: 'settings', id: 'settings', before: { name: 1 } as never, after: before.branches.main.roadmap.settings }],
+    })
+    expect(host.document).toBe(before)
     expect(events.rejected).toEqual(['That change was not valid and was ignored.'])
   })
 

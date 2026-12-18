@@ -12,3 +12,6 @@ export interface RoadmapExport {
 
 /** Thrown when a file cannot be imported. The message is shown to the user. */
 export class ImportError extends Error {}
+
+/** Thrown when an item points at another that does not exist, e.g. an activity whose team was deleted. */
+export class BrokenReferenceError extends ImportError {}

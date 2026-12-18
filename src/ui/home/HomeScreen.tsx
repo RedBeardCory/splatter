@@ -13,15 +13,17 @@ import { NewRoadmapForm } from './NewRoadmapForm'
 import { RoadmapList } from './RoadmapList'
 
 interface HomeScreenProps {
+  /** Opens the join dialog with this invite code, from a join link. */
+  initialInviteCode?: string
   onOpen(id: string): void
   onJoinedLive(session: GuestSession, document: RoadmapDocument): void
 }
 
-export function HomeScreen({ onOpen, onJoinedLive }: HomeScreenProps) {
+export function HomeScreen({ initialInviteCode, onOpen, onJoinedLive }: HomeScreenProps) {
   const { roadmapRepository } = useServices()
   const [roadmaps, setRoadmaps] = useState<RoadmapSummary[] | null>(null)
   const [showPreferences, setShowPreferences] = useState(false)
-  const [showJoin, setShowJoin] = useState(false)
+  const [showJoin, setShowJoin] = useState(Boolean(initialInviteCode))
 
   const refresh = useCallback(() => roadmapRepository.list().then(setRoadmaps), [roadmapRepository])
 
@@ -64,7 +66,7 @@ export function HomeScreen({ onOpen, onJoinedLive }: HomeScreenProps) {
         </div>
       </div>
       {showPreferences && <PreferencesDialog onClose={() => setShowPreferences(false)} />}
-      {showJoin && <JoinDialog onJoined={onJoinedLive} onClose={() => setShowJoin(false)} />}
+      {showJoin && <JoinDialog initialInviteCode={initialInviteCode} onJoined={onJoinedLive} onClose={() => setShowJoin(false)} />}
     </main>
   )
 }

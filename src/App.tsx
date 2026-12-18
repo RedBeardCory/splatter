@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { GuestSession } from './collaboration/GuestSession'
+import { clearJoinFromAddressBar, inviteCodeFromHash } from './collaboration/joinLink'
 import type { RoadmapDocument } from './document/roadmapDocument'
 import { usePreferences } from './state/PreferencesContext'
 import { GuestRoadmap } from './ui/collaboration/GuestRoadmap'
@@ -8,15 +9,20 @@ import { AuthorNamePrompt } from './ui/preferences/AuthorNamePrompt'
 import { RoadmapLoader } from './ui/roadmap/RoadmapLoader'
 
 type View =
-  | { kind: 'home' }
+  | { kind: 'home'; inviteCode?: string }
   | { kind: 'roadmap'; documentId: string }
   | { kind: 'live'; session: GuestSession; document: RoadmapDocument }
 
 export function App() {
   const { preferences, updatePreferences } = usePreferences()
-  const [view, setView] = useState<View>(() =>
-    preferences.lastRoadmapId ? { kind: 'roadmap', documentId: preferences.lastRoadmapId } : { kind: 'home' },
-  )
+  const [view, setView] = useState<View>(() => {
+    // A join link (usually from scanning the host's QR code) wins over reopening the last roadmap.
+    const inviteCode = inviteCodeFromHash(window.location.hash)
+    if (inviteCode) return { kind: 'home', inviteCode }
+    return preferences.lastRoadmapId ? { kind: 'roadmap', documentId: preferences.lastRoadmapId } : { kind: 'home' }
+  })
+  // Reloading should not try to join again with the same, by then used, invite.
+  useEffect(clearJoinFromAddressBar, [])
   const goHome = () => setView({ kind: 'home' })
 
   function openRoadmap(documentId: string) {
@@ -36,6 +42,7 @@ export function App() {
     case 'home':
       return (
         <HomeScreen
+          initialInviteCode={view.inviteCode}
           onOpen={openRoadmap}
           onJoinedLive={(session, document) => setView({ kind: 'live', session, document })}
         />

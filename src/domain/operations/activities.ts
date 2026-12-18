@@ -1,5 +1,7 @@
+import { isHexColor } from '../activityColors'
 import { sum } from '../allocation'
 import { createId } from '../ids'
+import { MAX_CHUNKS } from '../limits'
 import type { Activity, ChunkIndex, Roadmap } from '../types'
 import { DomainError, putEntity, removeEntities, requireEntity, requireName, toWholeNumber } from './collections'
 
@@ -7,12 +9,24 @@ export interface ActivityDetails {
   name: string
   featureId: string | null
   teamId: string
+  color: string
+}
+
+function requireColor(color: string): string {
+  if (!isHexColor(color)) throw new DomainError('Choose a colour for the activity')
+  return color.toLowerCase()
 }
 
 export interface ActivityPlacement {
   startChunk: ChunkIndex
   chunkSpan: number
   totalPoints: number
+}
+
+/** Keeps the activity inside the timeline: at least one sprint long and ending before MAX_CHUNKS. */
+function clampToTimeline(startChunk: number, chunkSpan: number): { startChunk: ChunkIndex; chunkSpan: number } {
+  const span = Math.min(MAX_CHUNKS, toWholeNumber(chunkSpan, 1))
+  return { startChunk: Math.min(MAX_CHUNKS - span, toWholeNumber(startChunk, 0)), chunkSpan: span }
 }
 
 export function addActivity(roadmap: Roadmap, details: ActivityDetails, placement: ActivityPlacement): Roadmap {
@@ -24,10 +38,10 @@ export function addActivity(roadmap: Roadmap, details: ActivityDetails, placemen
     name: requireName(details.name),
     featureId: details.featureId,
     teamId: details.teamId,
-    startChunk: toWholeNumber(placement.startChunk, 0),
-    chunkSpan: toWholeNumber(placement.chunkSpan, 1),
+    ...clampToTimeline(placement.startChunk, placement.chunkSpan),
     totalPoints: toWholeNumber(placement.totalPoints, 0),
     manualAllocation: null,
+    color: requireColor(details.color),
   }
   return putEntity(roadmap, 'activities', activity)
 }
@@ -42,13 +56,14 @@ export function updateActivityDetails(roadmap: Roadmap, activityId: string, deta
     name: requireName(details.name),
     featureId: details.featureId,
     teamId: details.teamId,
+    color: requireColor(details.color),
   })
 }
 
 /** Moves the activity to a new start chunk. Its per-chunk allocation moves with it. */
 export function moveActivity(roadmap: Roadmap, activityId: string, startChunk: ChunkIndex): Roadmap {
   const activity = requireEntity(roadmap, 'activities', activityId)
-  return putEntity(roadmap, 'activities', { ...activity, startChunk: toWholeNumber(startChunk, 0) })
+  return putEntity(roadmap, 'activities', { ...activity, ...clampToTimeline(startChunk, activity.chunkSpan) })
 }
 
 /**
@@ -57,13 +72,13 @@ export function moveActivity(roadmap: Roadmap, activityId: string, startChunk: C
  */
 export function placeActivity(roadmap: Roadmap, activityId: string, placement: ActivityPlacement): Roadmap {
   const activity = requireEntity(roadmap, 'activities', activityId)
-  const chunkSpan = toWholeNumber(placement.chunkSpan, 1)
+  const { startChunk, chunkSpan } = clampToTimeline(placement.startChunk, placement.chunkSpan)
   const totalPoints = toWholeNumber(placement.totalPoints, 0)
   const shapeChanged = chunkSpan !== activity.chunkSpan || totalPoints !== activity.totalPoints
 
   return putEntity(roadmap, 'activities', {
     ...activity,
-    startChunk: toWholeNumber(placement.startChunk, 0),
+    startChunk,
     chunkSpan,
     totalPoints,
     manualAllocation: shapeChanged ? null : activity.manualAllocation,

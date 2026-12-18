@@ -2,7 +2,7 @@ import { createEmptyRoadmap } from '../domain/operations/roadmaps'
 import type { Roadmap, RoadmapSettings } from '../domain/types'
 import { createEmptyHistory, type History } from '../history/history'
 
-export const CURRENT_SCHEMA_VERSION = 2
+export const CURRENT_SCHEMA_VERSION = 3
 export const MAIN_BRANCH_ID = 'main'
 
 export interface Branch {

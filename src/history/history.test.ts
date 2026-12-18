@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { addEpic } from '../domain/operations/epics'
 import { renameRoadmap } from '../domain/operations/settings'
+import { findOrphans } from '../domain/integrity'
 import { makeActivity, roadmapWith } from '../test/builders'
-import { applyChanges, changesMatchRoadmap, diffRoadmaps, invertChanges } from './changes'
+import { applyChanges, changesMatchRoadmap, diffRoadmaps, getEntity, invertChanges } from './changes'
 import { canRedo, createEmptyHistory, recordEdit, redo, undo, type HistoryEntry } from './history'
 
 function metadata(id: string) {
@@ -34,6 +35,29 @@ describe('changes', () => {
     const changes = diffRoadmaps(before, renameRoadmap(before, 'Other'))
     expect(changesMatchRoadmap(before, changes)).toBe(true)
     expect(changesMatchRoadmap(renameRoadmap(before, 'Different'), changes)).toBe(false)
+  })
+})
+
+describe('changes to reserved ids', () => {
+  it('does not treat inherited properties as existing entities', () => {
+    const roadmap = roadmapWith()
+    expect(getEntity(roadmap, 'teams', '__proto__')).toBeNull()
+    expect(getEntity(roadmap, 'teams', 'constructor')).toBeNull()
+    expect(changesMatchRoadmap(roadmap, [{ collection: 'teams', id: '__proto__', before: {} as never, after: null }])).toBe(false)
+  })
+
+  it('stores a "__proto__" id as an own entry instead of replacing the prototype', () => {
+    const value = JSON.parse('{"evil": {"id": "evil"}}')
+    const result = applyChanges(roadmapWith(), [{ collection: 'teams', id: '__proto__', before: null, after: value }])
+    expect(Object.getPrototypeOf(result.teams)).toBe(Object.prototype)
+    expect((result.teams as Record<string, unknown>).evil).toBeUndefined()
+  })
+})
+
+describe('broken references', () => {
+  it('treats an id inherited from Object.prototype as missing, not as an existing item', () => {
+    const roadmap = roadmapWith([makeActivity({ teamId: 'constructor' })])
+    expect(findOrphans(roadmap).map((orphan) => orphan.id)).toEqual(['activity-1'])
   })
 })
 

@@ -3,6 +3,7 @@ import type { Roadmap } from '../domain/types'
 import { getMainBranch, putBranch, type RoadmapDocument } from '../document/roadmapDocument'
 import { applyChanges } from '../history/changes'
 import { recordEdit, redo, undo, type EntryMetadata, type HistoryEntry } from '../history/history'
+import { getOwn } from '../shared/ownKeys'
 
 export type WorkspaceAction =
   | { type: 'recordEdit'; branchId: string; entry: HistoryEntry }
@@ -21,7 +22,7 @@ export type WorkspaceAction =
 export function workspaceReducer(document: RoadmapDocument, action: WorkspaceAction): RoadmapDocument {
   switch (action.type) {
     case 'recordEdit': {
-      const branch = document.branches[action.branchId]
+      const branch = getOwn(document.branches, action.branchId)
       if (!branch) return document
       const updated = putBranch(document, {
         ...branch,
@@ -33,7 +34,7 @@ export function workspaceReducer(document: RoadmapDocument, action: WorkspaceAct
 
     case 'undo':
     case 'redo': {
-      const branch = document.branches[action.branchId]
+      const branch = getOwn(document.branches, action.branchId)
       if (!branch) return document
       const step = action.type === 'undo'
         ? undo(branch.roadmap, branch.history, action.metadata)
@@ -52,7 +53,7 @@ export function workspaceReducer(document: RoadmapDocument, action: WorkspaceAct
       return { ...deleteBranch(document, action.branchId), updatedAt: action.timestamp }
 
     case 'commitBranch': {
-      const branch = document.branches[action.branchId]
+      const branch = getOwn(document.branches, action.branchId)
       if (!branch) return document
 
       const main = getMainBranch(document)

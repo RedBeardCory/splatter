@@ -18,7 +18,7 @@ describe('activity categories', () => {
     const result = resolveCategory(roadmap, category({ kind: 'none' }, { kind: 'none' }))
     expect(result).toEqual({ roadmap, featureId: null })
 
-    const withActivity = addActivity(result.roadmap, { name: 'Spike', teamId: 'team-1', featureId: null }, placement)
+    const withActivity = addActivity(result.roadmap, { name: 'Spike', teamId: 'team-1', featureId: null, color: '#3366aa' }, placement)
     const [activity] = Object.values(withActivity.activities)
     expect(activity).toMatchObject({ name: 'Spike', featureId: null, startChunk: 2, chunkSpan: 3 })
     expect(findOrphans(withActivity)).toEqual([])

@@ -19,6 +19,7 @@ export function makeActivity(overrides: Partial<Activity> = {}): Activity {
     chunkSpan: 1,
     totalPoints: 0,
     manualAllocation: null,
+    color: '#3366aa',
     ...overrides,
   }
 }

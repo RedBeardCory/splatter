@@ -1,8 +1,9 @@
 import { useMemo, useRef, useState } from 'react'
+import { findOverallocations } from '../../domain/capacity'
 import { findActivitiesWithWarnings } from '../../domain/dependencyRules'
 import type { Grouping } from '../../persistence/preferences'
 import { useRoadmap } from '../../state/WorkspaceContext'
-import { CapacitySection } from './CapacitySection'
+import { CapacityRow, CapacitySection } from './CapacitySection'
 import { DependencyLines } from './DependencyLines'
 import { HierarchyRow } from './HierarchyRow'
 import { CHUNK_WIDTH, LABEL_WIDTH, ROW_HEIGHT, SPARE_CHUNKS, buildRows, buildTeamRows, lastUsedChunk, rowCategory, rowId } from './layout'
@@ -35,11 +36,40 @@ export function RoadmapGrid({ teamFilter, grouping, pendingDraft, onOpenPanel }:
     [grouping, roadmap, collapsedIds, teamFilter],
   )
   const activitiesWithWarnings = useMemo(() => findActivitiesWithWarnings(roadmap), [roadmap])
+  const overallocations = useMemo(
+    () => findOverallocations(roadmap).filter((overallocation) => teamFilter === null || overallocation.teamId === teamFilter),
+    [roadmap, teamFilter],
+  )
+  const { chunksByActivity, summaryByChunk } = useMemo(() => {
+    const chunksByActivity = new Map<string, Set<number>>()
+    const teamsByChunk = new Map<number, string[]>()
+    for (const { teamId, chunk, assigned, capacity, activityIds } of overallocations) {
+      for (const id of activityIds) chunksByActivity.set(id, (chunksByActivity.get(id) ?? new Set()).add(chunk))
+      const teamName = roadmap.teams[teamId]?.name ?? 'A team'
+      teamsByChunk.set(chunk, [...(teamsByChunk.get(chunk) ?? []), `${teamName}: ${assigned} of ${capacity} points`])
+    }
+    const summaryByChunk = new Map([...teamsByChunk].map(([chunk, teams]) => [chunk, teams.join(', ')]))
+    return { chunksByActivity, summaryByChunk }
+  }, [overallocations, roadmap.teams])
 
   const activityRows = new Map<string, number>()
+  const rowIndexes = new Map<string, number>()
   rows.forEach((row, index) => {
     if (row.kind === 'activity') activityRows.set(row.activity.id, index)
+    rowIndexes.set(rowId(row), index)
   })
+
+  // A red stripe down each over-capacity sprint. Grouped by team it covers only that team's section,
+  // from its heading to its capacity row; otherwise teams are mixed together, so it runs the full height.
+  const overallocationStripes = overallocations.flatMap(({ teamId, chunk }) => {
+    if (grouping !== 'team') return [{ key: `${chunk}`, chunk, firstRow: 0, rowCount: rows.length }]
+    const firstRow = rowIndexes.get(teamId)
+    const lastRow = rowIndexes.get(`${teamId}/capacity`)
+    if (firstRow === undefined || lastRow === undefined) return []
+    return [{ key: `${teamId}/${chunk}`, chunk, firstRow, rowCount: lastRow - firstRow + 1 }]
+  })
+  // Without grouping by team, two teams over in the same sprint would draw the same stripe twice.
+  const stripes = [...new Map(overallocationStripes.map((stripe) => [stripe.key, stripe])).values()]
 
   const teams = Object.values(roadmap.teams).filter((team) => teamFilter === null || team.id === teamFilter)
   const timelineWidth = chunkCount * CHUNK_WIDTH
@@ -73,7 +103,8 @@ export function RoadmapGrid({ teamFilter, grouping, pendingDraft, onOpenPanel }:
         <TimelineHeader
           settings={roadmap.settings}
           chunkCount={chunkCount}
-          rowsLabel={grouping === 'team' ? 'Team / Activity' : 'Epic / Feature / Activity'}
+          rowsLabel={grouping === 'team' ? 'Team / Epic / Feature / Activity' : 'Epic / Feature / Activity'}
+          overallocatedChunks={summaryByChunk}
         />
 
         <div
@@ -83,8 +114,24 @@ export function RoadmapGrid({ teamFilter, grouping, pendingDraft, onOpenPanel }:
           style={{ minHeight: bodyHeight }}
           title="Drag across the timeline to add an activity"
         >
+          {stripes.map((stripe) => (
+            <div
+              key={stripe.key}
+              data-testid="overallocated-sprint"
+              className="pointer-events-none absolute z-0 bg-red-500/10"
+              style={{
+                left: LABEL_WIDTH + stripe.chunk * CHUNK_WIDTH,
+                width: CHUNK_WIDTH,
+                top: stripe.firstRow * ROW_HEIGHT,
+                height: stripe.rowCount * ROW_HEIGHT,
+              }}
+            />
+          ))}
           {rows.map((row) => {
             const id = rowId(row)
+            if (row.kind === 'capacity') {
+              return <CapacityRow key={id} roadmap={roadmap} team={row.team} chunkCount={chunkCount} onOpenPanel={onOpenPanel} />
+            }
             return (
               <HierarchyRow
                 key={id}
@@ -92,6 +139,7 @@ export function RoadmapGrid({ teamFilter, grouping, pendingDraft, onOpenPanel }:
                 roadmap={roadmap}
                 isCollapsed={collapsedIds.has(id)}
                 hasWarning={activitiesWithWarnings.has(id)}
+                overallocatedChunks={chunksByActivity.get(id)}
                 onToggleCollapsed={toggleCollapsed}
                 onOpenPanel={onOpenPanel}
               />
@@ -128,7 +176,8 @@ export function RoadmapGrid({ teamFilter, grouping, pendingDraft, onOpenPanel }:
           </div>
         </div>
 
-        {teams.length > 0 && (
+        {/* Grouped by team, each team's capacity is the last row of its own section instead. */}
+        {grouping !== 'team' && teams.length > 0 && (
           <CapacitySection roadmap={roadmap} teams={teams} chunkCount={chunkCount} onOpenPanel={onOpenPanel} />
         )}
       </div>

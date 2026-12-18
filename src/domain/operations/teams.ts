@@ -1,4 +1,5 @@
 import { createId } from '../ids'
+import { isChunkIndex } from '../limits'
 import type { ChunkIndex, Roadmap, Team } from '../types'
 import { DomainError, putEntity, removeEntities, requireEntity, requireName } from './collections'
 
@@ -20,6 +21,7 @@ export function updateTeam(roadmap: Roadmap, teamId: string, name: string, defau
 /** Sets capacity for one chunk. Passing null removes the override so the default applies again. */
 export function setCapacityOverride(roadmap: Roadmap, teamId: string, chunk: ChunkIndex, capacity: number | null): Roadmap {
   const team = requireEntity(roadmap, 'teams', teamId)
+  if (!isChunkIndex(chunk)) throw new DomainError('That sprint is outside the roadmap')
   const capacityOverrides = { ...team.capacityOverrides }
 
   if (capacity === null || capacity === team.defaultCapacity) {

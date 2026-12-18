@@ -1,3 +1,4 @@
+import { getOwn } from '../shared/ownKeys'
 import type { Roadmap } from './types'
 
 export interface OrphanedItem {
@@ -8,13 +9,14 @@ export interface OrphanedItem {
 
 /**
  * Items whose parent no longer exists, e.g. an activity whose feature was deleted.
+ * Only an item's own entries count, so an id like "constructor" never matches something inherited.
  * This can happen after a merge when one side deleted a parent and the other added a child.
  */
 export function findOrphans(roadmap: Roadmap): OrphanedItem[] {
   const orphans: OrphanedItem[] = []
 
   for (const feature of Object.values(roadmap.features)) {
-    if (!roadmap.epics[feature.epicId]) {
+    if (!getOwn(roadmap.epics, feature.epicId)) {
       orphans.push({ collection: 'features', id: feature.id, name: feature.name })
     }
   }
@@ -23,8 +25,8 @@ export function findOrphans(roadmap: Roadmap): OrphanedItem[] {
   for (const activity of Object.values(roadmap.activities)) {
     const featureMissing =
       activity.featureId !== null &&
-      (!roadmap.features[activity.featureId] || orphanedFeatureIds.has(activity.featureId))
-    if (featureMissing || !roadmap.teams[activity.teamId]) {
+      (!getOwn(roadmap.features, activity.featureId) || orphanedFeatureIds.has(activity.featureId))
+    if (featureMissing || !getOwn(roadmap.teams, activity.teamId)) {
       orphans.push({ collection: 'activities', id: activity.id, name: activity.name })
     }
   }
@@ -32,7 +34,7 @@ export function findOrphans(roadmap: Roadmap): OrphanedItem[] {
   const orphanedActivityIds = new Set(orphans.filter((o) => o.collection === 'activities').map((o) => o.id))
   for (const dependency of Object.values(roadmap.dependencies)) {
     const isBroken = [dependency.predecessorId, dependency.successorId].some(
-      (activityId) => !roadmap.activities[activityId] || orphanedActivityIds.has(activityId),
+      (activityId) => !getOwn(roadmap.activities, activityId) || orphanedActivityIds.has(activityId),
     )
     if (isBroken) {
       orphans.push({ collection: 'dependencies', id: dependency.id, name: 'Dependency' })

@@ -5,6 +5,8 @@ export interface RoadmapSummary {
   name: string
   updatedAt: string
   branchCount: number
+  /** The stored data failed its checks, so the roadmap cannot be opened, only deleted. */
+  damaged?: boolean
 }
 
 /** Where roadmap documents are stored. The app only depends on this interface, not on IndexedDB. */

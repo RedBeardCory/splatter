@@ -8,9 +8,11 @@ interface TimelineHeaderProps {
   chunkCount: number
   /** Names the levels of the row labels, e.g. "Team / Activity". */
   rowsLabel: string
+  /** For each over-capacity sprint, which teams are over, e.g. "Alpha: 12 of 10 points". */
+  overallocatedChunks?: ReadonlyMap<number, string>
 }
 
-export function TimelineHeader({ settings, chunkCount, rowsLabel }: TimelineHeaderProps) {
+export function TimelineHeader({ settings, chunkCount, rowsLabel, overallocatedChunks }: TimelineHeaderProps) {
   const months = monthSpans(settings.startMonth, settings.sprintLength, chunkCount)
   const chunks = Array.from({ length: chunkCount }, (_, index) => index)
 
@@ -37,15 +39,22 @@ export function TimelineHeader({ settings, chunkCount, rowsLabel }: TimelineHead
         >
           {rowsLabel}
         </div>
-        {chunks.map((chunk) => (
-          <div
-            key={chunk}
-            className="flex shrink-0 items-center justify-center border-l border-slate-200 text-xs text-slate-500"
-            style={{ width: CHUNK_WIDTH }}
-          >
-            {sprintLabel(chunk, settings)}
-          </div>
-        ))}
+        {chunks.map((chunk) => {
+          const overallocation = overallocatedChunks?.get(chunk)
+          return (
+            <div
+              key={chunk}
+              className={`flex shrink-0 items-center justify-center border-l border-slate-200 text-xs ${
+                overallocation ? 'bg-red-100 font-semibold text-red-800' : 'text-slate-500'
+              }`}
+              style={{ width: CHUNK_WIDTH }}
+              title={overallocation ? `Over capacity: ${overallocation}` : undefined}
+            >
+              {overallocation && <span className="mr-1">⚠</span>}
+              {sprintLabel(chunk, settings)}
+            </div>
+          )
+        })}
       </div>
     </div>
   )

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { joinLink } from '../../collaboration/joinLink'
 import { PeerLink } from '../../collaboration/PeerLink'
 import { Button } from '../common/Button'
 import { Dialog } from '../common/Dialog'
@@ -45,11 +46,11 @@ export function ShareDialog({ iceServers, participants, onGuestConnected, onStop
     }
   }
 
-  async function handleConnect(link: PeerLink) {
+  async function handleConnect(link: PeerLink, code: string) {
     setError(null)
     setStep({ kind: 'connecting', link })
     try {
-      await link.acceptReply(replyCode)
+      await link.acceptReply(code)
       await link.waitUntilOpen()
       pendingLinkRef.current = null
       onGuestConnected(link)
@@ -91,14 +92,19 @@ export function ShareDialog({ iceServers, participants, onGuestConnected, onStop
           <>
             {step.inviteCode && (
               <section className="space-y-1">
-                <h3 className="font-semibold text-slate-700">1. Send this invite code to the person joining</h3>
-                <CodeBox code={step.inviteCode} />
+                <h3 className="font-semibold text-slate-700">1. Have the person joining scan this, or send them the code</h3>
+                <CodeBox code={step.inviteCode} qrValue={joinLink(step.inviteCode)} qrLabel="Invite QR code" />
               </section>
             )}
             <section className="space-y-1">
-              <h3 className="font-semibold text-slate-700">2. Paste the reply code they send back</h3>
-              <CodeInput value={replyCode} onChange={setReplyCode} placeholder="SPL1-…" />
-              <Button variant="primary" onClick={() => handleConnect(step.link)} disabled={!replyCode.trim()}>
+              <h3 className="font-semibold text-slate-700">2. Scan or paste the reply they show you</h3>
+              <CodeInput
+                value={replyCode}
+                onChange={setReplyCode}
+                onScanned={(code) => void handleConnect(step.link, code)}
+                placeholder="SPL1-…"
+              />
+              <Button variant="primary" onClick={() => handleConnect(step.link, replyCode)} disabled={!replyCode.trim()}>
                 Connect
               </Button>
             </section>

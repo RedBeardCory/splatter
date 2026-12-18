@@ -1,13 +1,22 @@
-import type { Roadmap } from '../domain/types'
+import { isHexColor } from '../domain/activityColors'
+import { findOrphans } from '../domain/integrity'
+import { fitsTimeline, isChunkIndex, MAX_CHUNKS, MAX_YEAR, MIN_YEAR } from '../domain/limits'
+import { COLLECTION_NAMES, type CollectionName, type Roadmap } from '../domain/types'
 import type { RoadmapDocument } from '../document/roadmapDocument'
-import { ImportError } from './exportFormat'
+import { SETTINGS_ID } from '../history/changes'
+import { isReservedKey } from '../shared/ownKeys'
+import { BrokenReferenceError, ImportError } from './exportFormat'
 
 /*
- * Checks that imported data has the shape the app expects, so a broken or
- * hand-edited file is rejected with a clear message instead of crashing the app later.
+ * Checks that a roadmap has the shape the app expects, so broken or hand-edited data is rejected
+ * with a clear message instead of crashing the app later. Used for imported files, for documents
+ * read from storage, and for everything received from the other side of a live session.
  */
 
 type UnknownRecord = Record<string, unknown>
+type EntityCheck = (entity: UnknownRecord, path: string) => void
+
+const HISTORY_ENTRY_KINDS = new Set(['edit', 'undo', 'redo', 'merge'])
 
 function isRecord(value: unknown): value is UnknownRecord {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -37,73 +46,173 @@ function requireNumberArray(value: unknown, path: string) {
   }
 }
 
-/** Checks every entity in a collection, and that each is stored under its own id. */
-function requireCollection(value: unknown, path: string, checkEntity: (entity: UnknownRecord, path: string) => void) {
-  const collection = requireRecord(value, path)
-  for (const [id, entityValue] of Object.entries(collection)) {
-    const entityPath = `${path}.${id}`
-    const entity = requireRecord(entityValue, entityPath)
-    if (entity.id !== id) fail(`${entityPath}.id`, `"${id}"`)
-    checkEntity(entity, entityPath)
+function isWholeNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0
+}
+
+function requireWholeNumber(record: UnknownRecord, field: string, path: string) {
+  if (!isWholeNumber(record[field])) fail(`${path}.${field}`, 'a whole number of 0 or more')
+}
+
+function requireNonNegative(record: UnknownRecord, field: string, path: string) {
+  requireNumber(record, field, path)
+  if ((record[field] as number) < 0) fail(`${path}.${field}`, '0 or more')
+}
+
+function requireIntegerBetween(record: UnknownRecord, field: string, path: string, min: number, max: number) {
+  const value = record[field]
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
+    fail(`${path}.${field}`, `a whole number from ${min} to ${max}`)
   }
+}
+
+/**
+ * A record keyed by id. Its prototype must be the ordinary one: checks below only look at its own
+ * entries, so anything inherited would be used by the app without ever being checked.
+ */
+function requireKeyedRecord(value: unknown, path: string): UnknownRecord {
+  const record = requireRecord(value, path)
+  if (Object.getPrototypeOf(record) !== Object.prototype) fail(path, 'a plain object')
+  for (const id of Object.keys(record)) {
+    if (isReservedKey(id)) fail(`${path}.${id}`, 'stored under a different id')
+  }
+  return record
+}
+
+function checkSettings(settings: UnknownRecord, path: string) {
+  requireString(settings, 'name', path)
+  if (settings.sprintLength !== 'weekly' && settings.sprintLength !== 'fortnightly') {
+    fail(`${path}.sprintLength`, '"weekly" or "fortnightly"')
+  }
+  const startMonth = requireRecord(settings.startMonth, `${path}.startMonth`)
+  requireIntegerBetween(startMonth, 'year', `${path}.startMonth`, MIN_YEAR, MAX_YEAR)
+  requireIntegerBetween(startMonth, 'month', `${path}.startMonth`, 1, 12)
+}
+
+/** The checks for one entity of each collection. The entity's id is checked by the caller. */
+const ENTITY_CHECKS: Record<CollectionName, EntityCheck> = {
+  teams(team, path) {
+    requireString(team, 'name', path)
+    requireNonNegative(team, 'defaultCapacity', path)
+    const overridesPath = `${path}.capacityOverrides`
+    const overrides = requireKeyedRecord(team.capacityOverrides, overridesPath)
+    for (const chunk of Object.keys(overrides)) {
+      if (!/^\d+$/.test(chunk) || !isChunkIndex(Number(chunk))) fail(`${overridesPath}.${chunk}`, `a sprint below ${MAX_CHUNKS}`)
+      requireNonNegative(overrides, chunk, overridesPath)
+    }
+  },
+  epics(epic, path) {
+    requireString(epic, 'name', path)
+    if (!isHexColor(epic.color)) fail(`${path}.color`, 'a colour like #336699')
+  },
+  features(feature, path) {
+    requireString(feature, 'name', path)
+    requireString(feature, 'epicId', path)
+  },
+  activities(activity, path) {
+    for (const field of ['name', 'teamId']) requireString(activity, field, path)
+    if (activity.featureId !== null) requireString(activity, 'featureId', path)
+    for (const field of ['startChunk', 'chunkSpan', 'totalPoints']) requireWholeNumber(activity, field, path)
+    if (!isHexColor(activity.color)) fail(`${path}.color`, 'a colour like #336699')
+    if (!fitsTimeline(activity.startChunk as number, activity.chunkSpan as number)) {
+      fail(`${path}.chunkSpan`, `at least 1, ending before sprint ${MAX_CHUNKS}`)
+    }
+    if (activity.manualAllocation !== null) {
+      const allocationPath = `${path}.manualAllocation`
+      requireNumberArray(activity.manualAllocation, allocationPath)
+      const allocation = activity.manualAllocation as number[]
+      if (allocation.length !== activity.chunkSpan) fail(allocationPath, 'one number for each sprint of the activity')
+      if (!allocation.every(isWholeNumber)) fail(allocationPath, 'whole numbers of 0 or more')
+    }
+  },
+  dependencies(dependency, path) {
+    requireString(dependency, 'predecessorId', path)
+    requireString(dependency, 'successorId', path)
+  },
+  milestones(milestone, path) {
+    requireString(milestone, 'label', path)
+    if (typeof milestone.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(milestone.date)) {
+      fail(`${path}.date`, 'a date like 2027-03-31')
+    }
+  },
+}
+
+/** One entity of a collection, stored under its own id. */
+function checkEntity(collection: CollectionName, id: string, value: unknown, path: string) {
+  const entity = requireRecord(value, path)
+  if (entity.id !== id) fail(`${path}.id`, `"${id}"`)
+  ENTITY_CHECKS[collection](entity, path)
 }
 
 function validateRoadmap(value: unknown, path: string) {
   const roadmap = requireRecord(value, path)
+  checkSettings(requireRecord(roadmap.settings, `${path}.settings`), `${path}.settings`)
 
-  const settings = requireRecord(roadmap.settings, `${path}.settings`)
-  requireString(settings, 'name', `${path}.settings`)
-  if (settings.sprintLength !== 'weekly' && settings.sprintLength !== 'fortnightly') {
-    fail(`${path}.settings.sprintLength`, '"weekly" or "fortnightly"')
-  }
-  const startMonth = requireRecord(settings.startMonth, `${path}.settings.startMonth`)
-  requireNumber(startMonth, 'year', `${path}.settings.startMonth`)
-  requireNumber(startMonth, 'month', `${path}.settings.startMonth`)
-
-  requireCollection(roadmap.teams, `${path}.teams`, (team, teamPath) => {
-    requireString(team, 'name', teamPath)
-    requireNumber(team, 'defaultCapacity', teamPath)
-    const overrides = requireRecord(team.capacityOverrides, `${teamPath}.capacityOverrides`)
-    requireNumberArray(Object.values(overrides), `${teamPath}.capacityOverrides`)
-  })
-  requireCollection(roadmap.epics, `${path}.epics`, (epic, epicPath) => {
-    requireString(epic, 'name', epicPath)
-    if (typeof epic.color !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(epic.color)) fail(`${epicPath}.color`, 'a colour like #336699')
-  })
-  requireCollection(roadmap.features, `${path}.features`, (feature, featurePath) => {
-    requireString(feature, 'name', featurePath)
-    requireString(feature, 'epicId', featurePath)
-  })
-  requireCollection(roadmap.activities, `${path}.activities`, (activity, activityPath) => {
-    for (const field of ['name', 'teamId']) requireString(activity, field, activityPath)
-    if (activity.featureId !== null) requireString(activity, 'featureId', activityPath)
-    for (const field of ['startChunk', 'chunkSpan', 'totalPoints']) requireNumber(activity, field, activityPath)
-    if (activity.manualAllocation !== null) requireNumberArray(activity.manualAllocation, `${activityPath}.manualAllocation`)
-  })
-  requireCollection(roadmap.dependencies, `${path}.dependencies`, (dependency, dependencyPath) => {
-    requireString(dependency, 'predecessorId', dependencyPath)
-    requireString(dependency, 'successorId', dependencyPath)
-  })
-  requireCollection(roadmap.milestones, `${path}.milestones`, (milestone, milestonePath) => {
-    requireString(milestone, 'label', milestonePath)
-    if (typeof milestone.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(milestone.date)) {
-      fail(`${milestonePath}.date`, 'a date like 2027-03-31')
+  for (const collection of COLLECTION_NAMES) {
+    const entities = requireKeyedRecord(roadmap[collection], `${path}.${collection}`)
+    for (const [id, entity] of Object.entries(entities)) {
+      checkEntity(collection, id, entity, `${path}.${collection}.${id}`)
     }
-  })
+  }
+
+  // Every feature, activity and dependency must point at items that exist.
+  const [orphan] = findOrphans(roadmap as unknown as Roadmap)
+  if (orphan) {
+    throw new BrokenReferenceError(
+      `The file is not a valid roadmap: ${path}.${orphan.collection}.${orphan.id} refers to an item that does not exist.`,
+    )
+  }
+}
+
+/**
+ * One change in a history entry. Undo and redo apply these again later, so they must be as
+ * valid as the roadmap itself: the same safe ids, and entity values that pass the same checks.
+ */
+function checkChange(value: unknown, path: string) {
+  const change = requireRecord(value, path)
+  const { collection, id } = change
+  if (collection !== 'settings' && !COLLECTION_NAMES.includes(collection as CollectionName)) {
+    fail(`${path}.collection`, 'settings or one of the roadmap collections')
+  }
+  if (typeof id !== 'string' || isReservedKey(id)) fail(`${path}.id`, 'an item id')
+  // Settings are a single entity, so they always use the settings id, and nothing else may.
+  if ((collection === 'settings') !== (id === SETTINGS_ID)) fail(`${path}.id`, `"${SETTINGS_ID}" only for settings`)
+
+  for (const side of ['before', 'after']) {
+    const entity = change[side]
+    if (entity === null) continue
+    const sidePath = `${path}.${side}`
+    if (collection === 'settings') checkSettings(requireRecord(entity, sidePath), sidePath)
+    else checkEntity(collection as CollectionName, id, entity, sidePath)
+  }
+}
+
+/** Checks the changes of a history entry, e.g. an edit proposed by a guest in a live session. */
+export function validateChanges(value: unknown, path = 'changes') {
+  if (!Array.isArray(value)) fail(path, 'a list')
+  value.forEach((change, index) => checkChange(change, `${path}[${index}]`))
 }
 
 function validateHistory(value: unknown, path: string) {
   const history = requireRecord(value, path)
   if (!Array.isArray(history.entries)) fail(`${path}.entries`, 'a list')
+
+  const entryIds = new Set<string>()
   history.entries.forEach((entryValue: unknown, index: number) => {
     const entryPath = `${path}.entries[${index}]`
     const entry = requireRecord(entryValue, entryPath)
     for (const field of ['id', 'kind', 'timestamp', 'author', 'description']) requireString(entry, field, entryPath)
-    if (!Array.isArray(entry.changes)) fail(`${entryPath}.changes`, 'a list')
+    if (!HISTORY_ENTRY_KINDS.has(entry.kind as string)) fail(`${entryPath}.kind`, 'edit, undo, redo or merge')
+    validateChanges(entry.changes, `${entryPath}.changes`)
+    entryIds.add(entry.id as string)
   })
+
+  // Undo and redo look entries up by these ids, and fail if one is missing.
   for (const stack of ['undoStack', 'redoStack']) {
     const ids = history[stack]
-    if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string')) fail(`${path}.${stack}`, 'a list of ids')
+    if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string' && entryIds.has(id))) {
+      fail(`${path}.${stack}`, 'a list of ids of its entries')
+    }
   }
 }
 
@@ -112,8 +221,9 @@ export function validateDocument(value: unknown): RoadmapDocument {
   for (const field of ['id', 'createdAt', 'updatedAt', 'activeBranchId']) requireString(document, field, 'document')
   requireNumber(document, 'schemaVersion', 'document')
 
-  const branches = requireRecord(document.branches, 'document.branches')
+  const branches = requireKeyedRecord(document.branches, 'document.branches')
   if (!isRecord(branches.main)) fail('document.branches.main', 'the main branch')
+  if (!Object.hasOwn(branches, document.activeBranchId as string)) fail('document.activeBranchId', 'the id of one of its branches')
 
   for (const [id, branchValue] of Object.entries(branches)) {
     const path = `document.branches.${id}`

@@ -1,4 +1,5 @@
 import { deepEqual } from '../shared/deepEqual'
+import { getOwn } from '../shared/ownKeys'
 import { COLLECTION_NAMES, type CollectionName, type Roadmap, type RoadmapSettings } from '../domain/types'
 
 /** Settings are treated as a single entity so they can be tracked like everything else. */
@@ -20,7 +21,7 @@ export interface EntityChange {
 
 export function getEntity(roadmap: Roadmap, collection: ChangeTarget, id: string): EntityValue | null {
   if (collection === 'settings') return roadmap.settings
-  return roadmap[collection][id] ?? null
+  return getOwn<EntityValue>(roadmap[collection], id) ?? null
 }
 
 export function diffRoadmaps(before: Roadmap, after: Roadmap): EntityChange[] {
@@ -52,13 +53,14 @@ export function setEntity(roadmap: Roadmap, collection: ChangeTarget, id: string
     return { ...roadmap, settings: value as RoadmapSettings }
   }
 
-  const entities: Record<string, unknown> = { ...roadmap[collection] }
   if (value === null) {
+    const entities: Record<string, unknown> = { ...roadmap[collection] }
     delete entities[id]
-  } else {
-    entities[id] = value
+    return { ...roadmap, [collection]: entities }
   }
-  return { ...roadmap, [collection]: entities }
+  // A computed key in an object literal always creates an own property, even for "__proto__",
+  // whereas `entities[id] = value` would replace the object's prototype.
+  return { ...roadmap, [collection]: { ...roadmap[collection], [id]: value } }
 }
 
 export function applyChanges(roadmap: Roadmap, changes: EntityChange[]): Roadmap {

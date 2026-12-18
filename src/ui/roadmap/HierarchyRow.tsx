@@ -1,19 +1,31 @@
 import { unallocatedPoints } from '../../domain/allocation'
 import type { Roadmap } from '../../domain/types'
 import { ActivityBar } from './ActivityBar'
-import { CHUNK_GRID_BACKGROUND, LABEL_WIDTH, ROW_HEIGHT, UNGROUPED_COLOR, UNGROUPED_ID, type GridRow } from './layout'
+import { CHUNK_GRID_BACKGROUND, LABEL_WIDTH, ROW_HEIGHT, UNGROUPED_COLOR, rowId, type GridRow } from './layout'
 import type { PanelState } from './panelState'
 
+/** Capacity rows are drawn by CapacityRow instead. */
+type HierarchyGridRow = Exclude<GridRow, { kind: 'capacity' }>
+
 interface HierarchyRowProps {
-  row: GridRow
+  row: HierarchyGridRow
   roadmap: Roadmap
   isCollapsed: boolean
   hasWarning: boolean
+  overallocatedChunks?: ReadonlySet<number>
   onToggleCollapsed(id: string): void
   onOpenPanel(panel: PanelState): void
 }
 
-export function HierarchyRow({ row, roadmap, isCollapsed, hasWarning, onToggleCollapsed, onOpenPanel }: HierarchyRowProps) {
+export function HierarchyRow({
+  row,
+  roadmap,
+  isCollapsed,
+  hasWarning,
+  overallocatedChunks,
+  onToggleCollapsed,
+  onOpenPanel,
+}: HierarchyRowProps) {
   return (
     <div className="flex border-b border-slate-100" style={{ height: ROW_HEIGHT }}>
       <div
@@ -33,8 +45,9 @@ export function HierarchyRow({ row, roadmap, isCollapsed, hasWarning, onToggleCo
         {row.kind === 'activity' && (
           <ActivityBar
             activity={row.activity}
-            color={row.epic?.color ?? UNGROUPED_COLOR}
+            color={row.activity.color}
             hasWarning={hasWarning}
+            overallocatedChunks={overallocatedChunks}
             onSelect={() => onOpenPanel({ kind: 'activity', activityId: row.activity.id })}
           />
         )}
@@ -43,13 +56,28 @@ export function HierarchyRow({ row, roadmap, isCollapsed, hasWarning, onToggleCo
   )
 }
 
-type RowLabelProps = Omit<HierarchyRowProps, 'hasWarning'>
+type RowLabelProps = Omit<HierarchyRowProps, 'hasWarning' | 'overallocatedChunks'>
 
-function RowLabel({ row, roadmap, isCollapsed, onToggleCollapsed, onOpenPanel }: RowLabelProps) {
+/** Rows inside a team section sit one level deeper than the team row. */
+function TeamIndent({ row }: { row: HierarchyGridRow }) {
+  const inTeam = row.kind === 'activity' ? row.groupedBy === 'team' : row.kind !== 'team' && row.teamId !== null
+  return inTeam ? <span className="w-4 shrink-0" /> : null
+}
+
+function RowLabel(props: RowLabelProps) {
+  return (
+    <>
+      <TeamIndent row={props.row} />
+      <RowContent {...props} />
+    </>
+  )
+}
+
+function RowContent({ row, roadmap, isCollapsed, onToggleCollapsed, onOpenPanel }: RowLabelProps) {
   if (row.kind === 'epic') {
     return (
       <>
-        <CollapseToggle isCollapsed={isCollapsed} onClick={() => onToggleCollapsed(row.epic.id)} />
+        <CollapseToggle isCollapsed={isCollapsed} onClick={() => onToggleCollapsed(rowId(row))} />
         <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: row.epic.color }} />
         <button
           type="button"
@@ -66,7 +94,7 @@ function RowLabel({ row, roadmap, isCollapsed, onToggleCollapsed, onOpenPanel }:
   if (row.kind === 'ungrouped') {
     return (
       <>
-        <CollapseToggle isCollapsed={isCollapsed} onClick={() => onToggleCollapsed(UNGROUPED_ID)} />
+        <CollapseToggle isCollapsed={isCollapsed} onClick={() => onToggleCollapsed(rowId(row))} />
         <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: UNGROUPED_COLOR }} />
         <span className="flex-1 truncate font-semibold text-slate-500">Ungrouped</span>
       </>
@@ -77,7 +105,7 @@ function RowLabel({ row, roadmap, isCollapsed, onToggleCollapsed, onOpenPanel }:
     return (
       <>
         <span className="w-4 shrink-0" />
-        <CollapseToggle isCollapsed={isCollapsed} onClick={() => onToggleCollapsed(row.feature.id)} />
+        <CollapseToggle isCollapsed={isCollapsed} onClick={() => onToggleCollapsed(rowId(row))} />
         <button
           type="button"
           className="flex-1 truncate text-left font-medium text-slate-700 hover:underline"
@@ -90,7 +118,7 @@ function RowLabel({ row, roadmap, isCollapsed, onToggleCollapsed, onOpenPanel }:
           onClick={() =>
             onOpenPanel({
               kind: 'newActivity',
-              draft: { epicId: row.epic.id, featureId: row.feature.id, startChunk: 0, chunkSpan: 1 },
+              draft: { epicId: row.epic.id, featureId: row.feature.id, teamId: row.teamId, startChunk: 0, chunkSpan: 1 },
             })
           }
         />
@@ -129,7 +157,7 @@ function RowLabel({ row, roadmap, isCollapsed, onToggleCollapsed, onOpenPanel }:
   const team = roadmap.teams[row.activity.teamId]
   const unallocated = unallocatedPoints(row.activity)
   const byTeam = row.groupedBy === 'team'
-  const indent = byTeam || !row.epic ? 'w-5' : 'w-12'
+  const indent = row.epic ? 'w-12' : 'w-5'
   return (
     <>
       <span className={`${indent} shrink-0`} />
@@ -140,15 +168,8 @@ function RowLabel({ row, roadmap, isCollapsed, onToggleCollapsed, onOpenPanel }:
       >
         {row.activity.name}
       </button>
-      {byTeam ? (
-        <span
-          className="flex max-w-24 shrink-0 items-center gap-1 truncate text-xs text-slate-500"
-          title={row.epic && row.feature ? `${row.epic.name} › ${row.feature.name}` : 'Not under an epic'}
-        >
-          <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: row.epic?.color ?? UNGROUPED_COLOR }} />
-          <span className="truncate">{row.feature?.name ?? 'Ungrouped'}</span>
-        </span>
-      ) : (
+      {/* Grouped by team, the team is the section heading, so naming it again on each row is noise. */}
+      {!byTeam && (
         <span className="max-w-20 shrink-0 truncate rounded bg-slate-100 px-1.5 text-xs text-slate-600">{team?.name}</span>
       )}
       {unallocated > 0 ? (

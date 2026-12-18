@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { makeActivity, roadmapWith } from '../../test/builders'
-import { placeActivity, setManualAllocation, deleteActivity } from './activities'
+import { addActivity, moveActivity, placeActivity, setManualAllocation, deleteActivity, updateActivityDetails } from './activities'
+import { changeSprintLength } from './settings'
+import { setCapacityOverride } from './teams'
+import { MAX_CHUNKS } from '../limits'
 import { addDependency } from './dependencies'
 import { deleteEpic } from './epics'
 import { deleteTeam } from './teams'
@@ -51,6 +54,27 @@ describe('activity operations', () => {
   })
 })
 
+describe('timeline limits', () => {
+  it('keeps placed and moved activities inside the timeline', () => {
+    const roadmap = roadmapWith([makeActivity({ chunkSpan: 4 })])
+    const placed = placeActivity(roadmap, 'activity-1', { startChunk: 1e9, chunkSpan: 1e9, totalPoints: 1 }).activities['activity-1']
+    expect(placed).toMatchObject({ startChunk: 0, chunkSpan: MAX_CHUNKS })
+
+    const moved = moveActivity(roadmap, 'activity-1', 1e9).activities['activity-1']
+    expect(moved).toMatchObject({ startChunk: MAX_CHUNKS - 4, chunkSpan: 4 })
+  })
+
+  it('refuses capacity overrides outside the timeline', () => {
+    expect(() => setCapacityOverride(roadmapWith(), 'team-1', MAX_CHUNKS, 5)).toThrow(DomainError)
+  })
+
+  it('refuses to switch to weekly sprints when that would run past the end', () => {
+    const roadmap = roadmapWith([makeActivity({ startChunk: MAX_CHUNKS - 2, chunkSpan: 2 })])
+    roadmap.settings.sprintLength = 'fortnightly'
+    expect(() => changeSprintLength(roadmap, 'weekly')).toThrow(DomainError)
+  })
+})
+
 describe('cascading deletes and rules', () => {
   it('deletes features and activities with their epic', () => {
     const updated = deleteEpic(roadmapWith([makeActivity()]), 'epic-1')
@@ -65,5 +89,25 @@ describe('cascading deletes and rules', () => {
   it('refuses dependencies that form a loop', () => {
     const roadmap = addDependency(roadmapWith([makeActivity({ id: 'a' }), makeActivity({ id: 'b' })]), 'a', 'b')
     expect(() => addDependency(roadmap, 'b', 'a')).toThrow('loop')
+  })
+})
+
+describe('activity colours', () => {
+  const details = { name: 'Spike', teamId: 'team-1', featureId: null }
+  const placement = { startChunk: 0, chunkSpan: 1, totalPoints: 1 }
+
+  it('stores the chosen colour, and changes it later', () => {
+    const added = addActivity(roadmapWith(), { ...details, color: '#AA3366' }, placement)
+    const [activity] = Object.values(added.activities)
+    expect(activity.color).toBe('#aa3366')
+
+    const updated = updateActivityDetails(added, activity.id, { ...details, color: '#112233' })
+    expect(updated.activities[activity.id].color).toBe('#112233')
+  })
+
+  it('refuses anything that is not a #rrggbb colour', () => {
+    expect(() => addActivity(roadmapWith(), { ...details, color: 'red' }, placement)).toThrow(DomainError)
+    const roadmap = roadmapWith([makeActivity()])
+    expect(() => updateActivityDetails(roadmap, 'activity-1', { ...details, color: '#123' })).toThrow(DomainError)
   })
 })

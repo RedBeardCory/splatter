@@ -20,46 +20,60 @@ interface CapacitySectionProps {
 
 /** One row per team showing assigned / capacity for every sprint, coloured green, amber or red. */
 export function CapacitySection({ roadmap, teams, chunkCount, onOpenPanel }: CapacitySectionProps) {
-  const chunks = Array.from({ length: chunkCount }, (_, index) => index)
-
   return (
     <div className="sticky bottom-0 z-30 border-t-2 border-slate-300 bg-white">
       {teams.map((team) => (
-        <div key={team.id} className="flex border-b border-slate-100" style={{ height: ROW_HEIGHT }}>
-          <div
-            className="sticky left-0 z-10 flex shrink-0 items-center gap-2 border-r border-slate-200 bg-white px-3 text-sm"
-            style={{ width: LABEL_WIDTH }}
-          >
-            <button
-              type="button"
-              className="truncate font-medium text-slate-700 hover:underline"
-              onClick={() => onOpenPanel({ kind: 'teams' })}
-            >
-              {team.name}
-            </button>
-            <span className="text-xs text-slate-500">capacity</span>
-            <InfoTip text={CAPACITY_HELP} />
-          </div>
-          {chunks.map((chunk) => {
-            const utilisation = teamUtilisationForChunk(roadmap, team, chunk)
-            const isOverride = chunk in team.capacityOverrides
-            return (
-              <button
-                key={chunk}
-                type="button"
-                onClick={() => onOpenPanel({ kind: 'capacity', teamId: team.id, chunk })}
-                className={`m-0.5 shrink-0 rounded text-xs font-medium ${STATUS_CLASSES[utilisation.status]} ${
-                  isOverride ? 'ring-1 ring-slate-400' : ''
-                }`}
-                style={{ width: CHUNK_WIDTH - 4 }}
-                title={`${team.name}: ${utilisation.assigned} of ${utilisation.capacity} points${isOverride ? ' (custom capacity)' : ''}`}
-              >
-                {utilisation.assigned} / {utilisation.capacity}
-              </button>
-            )
-          })}
-        </div>
+        <CapacityRow key={team.id} roadmap={roadmap} team={team} chunkCount={chunkCount} onOpenPanel={onOpenPanel} />
       ))}
+    </div>
+  )
+}
+
+interface CapacityRowProps {
+  roadmap: Roadmap
+  team: Team
+  chunkCount: number
+  onOpenPanel(panel: PanelState): void
+}
+
+/** A team's assigned / capacity for every sprint. Also shown at the end of the team's section when grouped by team. */
+export function CapacityRow({ roadmap, team, chunkCount, onOpenPanel }: CapacityRowProps) {
+  const chunks = Array.from({ length: chunkCount }, (_, index) => index)
+  return (
+    <div className="flex border-b border-slate-100 bg-white" style={{ height: ROW_HEIGHT }}>
+      <div
+        data-row-label
+        className="sticky left-0 z-20 flex shrink-0 items-center gap-2 border-r border-slate-200 bg-white px-3 text-sm"
+        style={{ width: LABEL_WIDTH }}
+      >
+        <button
+          type="button"
+          className="truncate font-medium text-slate-700 hover:underline"
+          onClick={() => onOpenPanel({ kind: 'teams' })}
+        >
+          {team.name}
+        </button>
+        <span className="text-xs text-slate-500">capacity</span>
+        <InfoTip text={CAPACITY_HELP} />
+      </div>
+      {chunks.map((chunk) => {
+        const utilisation = teamUtilisationForChunk(roadmap, team, chunk)
+        const isOverride = chunk in team.capacityOverrides
+        return (
+          <button
+            key={chunk}
+            type="button"
+            onClick={() => onOpenPanel({ kind: 'capacity', teamId: team.id, chunk })}
+            className={`m-0.5 shrink-0 rounded text-xs font-medium ${STATUS_CLASSES[utilisation.status]} ${
+              isOverride ? 'ring-1 ring-slate-400' : ''
+            }`}
+            style={{ width: CHUNK_WIDTH - 4 }}
+            title={`${team.name}: ${utilisation.assigned} of ${utilisation.capacity} points${isOverride ? ' (custom capacity)' : ''}`}
+          >
+            {utilisation.assigned} / {utilisation.capacity}
+          </button>
+        )
+      })}
     </div>
   )
 }

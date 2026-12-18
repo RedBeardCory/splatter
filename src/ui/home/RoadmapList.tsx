@@ -16,14 +16,18 @@ export function RoadmapList({ roadmaps, onOpen, onDelete }: RoadmapListProps) {
     <ul className="divide-y divide-slate-200 rounded-lg bg-white shadow">
       {roadmaps.map((summary) => (
         <li key={summary.id} className="flex items-center gap-3 px-4 py-3">
-          <button type="button" className="flex-1 text-left" onClick={() => onOpen(summary.id)}>
+          <button type="button" className="flex-1 text-left" disabled={summary.damaged} onClick={() => onOpen(summary.id)}>
             <span className="block font-medium text-slate-800">{summary.name}</span>
-            <span className="text-xs text-slate-500">
-              Updated {new Date(summary.updatedAt).toLocaleString()} · {summary.branchCount}{' '}
-              {summary.branchCount === 1 ? 'branch' : 'branches'}
-            </span>
+            {summary.damaged ? (
+              <span className="text-xs text-red-600">The saved data is damaged, so this roadmap cannot be opened.</span>
+            ) : (
+              <span className="text-xs text-slate-500">
+                Updated {new Date(summary.updatedAt).toLocaleString()} · {summary.branchCount}{' '}
+                {summary.branchCount === 1 ? 'branch' : 'branches'}
+              </span>
+            )}
           </button>
-          <Button onClick={() => onOpen(summary.id)}>Open</Button>
+          {!summary.damaged && <Button onClick={() => onOpen(summary.id)}>Open</Button>}
           <Button variant="ghost" onClick={() => onDelete(summary)}>
             Delete
           </Button>

@@ -1,4 +1,5 @@
 import { getLastChunk } from '../../domain/allocation'
+import { MAX_CHUNKS } from '../../domain/limits'
 import { dateToChunkPosition } from '../../domain/timelineScale'
 import type { Activity, Epic, Feature, Roadmap, Team } from '../../domain/types'
 import type { Grouping } from '../../persistence/preferences'
@@ -14,26 +15,38 @@ export const UNGROUPED_COLOR = '#64748b'
 /** Collapse id of the section that holds activities without a feature. */
 export const UNGROUPED_ID = 'ungrouped'
 
+/**
+ * Epic, feature and ungrouped rows carry the team section they sit in when grouped by team
+ * (null otherwise), since the same epic can then appear under several teams.
+ */
 export type GridRow =
-  | { kind: 'epic'; epic: Epic }
-  | { kind: 'feature'; feature: Feature; epic: Epic }
+  | { kind: 'epic'; epic: Epic; teamId: string | null }
+  | { kind: 'feature'; feature: Feature; epic: Epic; teamId: string | null }
   | { kind: 'activity'; activity: Activity; epic: Epic | null; feature: Feature | null; groupedBy: Grouping }
-  | { kind: 'ungrouped' }
+  | { kind: 'ungrouped'; teamId: string | null }
   | { kind: 'team'; team: Team }
+  | { kind: 'capacity'; team: Team }
 
+/** Unique across the grid: an epic shown under two teams gets a separate id, and collapses separately, in each. */
 export function rowId(row: GridRow): string {
   switch (row.kind) {
     case 'epic':
-      return row.epic.id
+      return scopedId(row.teamId, row.epic.id)
     case 'feature':
-      return row.feature.id
+      return scopedId(row.teamId, row.feature.id)
     case 'activity':
       return row.activity.id
     case 'ungrouped':
-      return UNGROUPED_ID
+      return scopedId(row.teamId, UNGROUPED_ID)
     case 'team':
       return row.team.id
+    case 'capacity':
+      return `${row.team.id}/capacity`
   }
+}
+
+function scopedId(teamId: string | null, id: string): string {
+  return teamId === null ? id : `${teamId}/${id}`
 }
 
 export interface RowCategory {
@@ -45,10 +58,11 @@ export interface RowCategory {
 /** The epic, feature and team a new activity drawn on this row should start out with. */
 export function rowCategory(row: GridRow | undefined, roadmap: Roadmap): RowCategory {
   const none: RowCategory = { epicId: null, featureId: null, teamId: null }
-  if (!row || row.kind === 'ungrouped') return none
-  if (row.kind === 'team') return { ...none, teamId: row.team.id }
-  if (row.kind === 'epic') return { ...none, epicId: row.epic.id }
-  if (row.kind === 'feature') return { ...none, epicId: row.epic.id, featureId: row.feature.id }
+  if (!row) return none
+  if (row.kind === 'ungrouped') return { ...none, teamId: row.teamId }
+  if (row.kind === 'team' || row.kind === 'capacity') return { ...none, teamId: row.team.id }
+  if (row.kind === 'epic') return { ...none, epicId: row.epic.id, teamId: row.teamId }
+  if (row.kind === 'feature') return { epicId: row.epic.id, featureId: row.feature.id, teamId: row.teamId }
   const featureId = row.activity.featureId
   const feature = featureId ? roadmap.features[featureId] : undefined
   return { epicId: feature?.epicId ?? null, featureId: feature?.id ?? null, teamId: row.activity.teamId }
@@ -66,21 +80,72 @@ function activityRow(roadmap: Roadmap, activity: Activity, groupedBy: Grouping):
 }
 
 /**
- * One section per team, holding that team's activities in start order.
- * Teams without activities are still listed, so work can be drawn in for them.
- * The team filter shows just that team's section.
+ * Pushes the epic > feature > activity tree for the given activities, with activities without a
+ * feature last in an "Ungrouped" section. Collapsed epics, features and sections hide their children.
+ * With `showEmpty`, epics and features are listed even when none of the activities are under them.
+ */
+function pushEpicTree(
+  rows: GridRow[],
+  roadmap: Roadmap,
+  activities: Activity[],
+  collapsedIds: Set<string>,
+  teamId: string | null,
+  showEmpty: boolean,
+): void {
+  const groupedBy: Grouping = teamId === null ? 'epic' : 'team'
+  const activitiesOf = (featureId: string | null) =>
+    activities.filter((activity) => activity.featureId === featureId).sort(byStartThenName)
+
+  for (const epic of Object.values(roadmap.epics)) {
+    const features = Object.values(roadmap.features)
+      .filter((feature) => feature.epicId === epic.id)
+      .map((feature) => ({ feature, activities: activitiesOf(feature.id) }))
+      .filter((entry) => showEmpty || entry.activities.length > 0)
+    if (!showEmpty && features.length === 0) continue
+
+    const epicRow: GridRow = { kind: 'epic', epic, teamId }
+    rows.push(epicRow)
+    if (collapsedIds.has(rowId(epicRow))) continue
+
+    for (const entry of features) {
+      const featureRow: GridRow = { kind: 'feature', feature: entry.feature, epic, teamId }
+      rows.push(featureRow)
+      if (collapsedIds.has(rowId(featureRow))) continue
+      for (const activity of entry.activities) rows.push(activityRow(roadmap, activity, groupedBy))
+    }
+  }
+
+  // Activities whose feature or epic no longer exists also land here, so nothing goes missing.
+  const isUnderEpic = (activity: Activity) => {
+    const feature = activity.featureId ? roadmap.features[activity.featureId] : undefined
+    return feature !== undefined && Object.hasOwn(roadmap.epics, feature.epicId)
+  }
+  const ungrouped = activities.filter((activity) => !isUnderEpic(activity)).sort(byStartThenName)
+  if (ungrouped.length > 0) {
+    const ungroupedRow: GridRow = { kind: 'ungrouped', teamId }
+    rows.push(ungroupedRow)
+    if (!collapsedIds.has(rowId(ungroupedRow))) {
+      for (const activity of ungrouped) rows.push(activityRow(roadmap, activity, groupedBy))
+    }
+  }
+}
+
+/**
+ * One section per team, holding that team's activities under their epics and features, and ending
+ * with the team's capacity row. Only the epics and features the team has work in are shown.
+ * Teams without activities are still listed, so work can be drawn in for them. A collapsed team
+ * still shows its capacity, so load can be checked at a glance. The team filter shows just that team's section.
  */
 export function buildTeamRows(roadmap: Roadmap, collapsedIds: Set<string>, teamFilter: string | null): GridRow[] {
   const rows: GridRow[] = []
   for (const team of Object.values(roadmap.teams)) {
     if (teamFilter !== null && team.id !== teamFilter) continue
     rows.push({ kind: 'team', team })
-    if (collapsedIds.has(team.id)) continue
-
-    const activities = Object.values(roadmap.activities)
-      .filter((activity) => activity.teamId === team.id)
-      .sort(byStartThenName)
-    for (const activity of activities) rows.push(activityRow(roadmap, activity, 'team'))
+    if (!collapsedIds.has(team.id)) {
+      const activities = Object.values(roadmap.activities).filter((activity) => activity.teamId === team.id)
+      pushEpicTree(rows, roadmap, activities, collapsedIds, team.id, false)
+    }
+    rows.push({ kind: 'capacity', team })
   }
   return rows
 }
@@ -92,34 +157,10 @@ export function buildTeamRows(roadmap: Roadmap, collapsedIds: Set<string>, teamF
  */
 export function buildRows(roadmap: Roadmap, collapsedIds: Set<string>, teamFilter: string | null): GridRow[] {
   const rows: GridRow[] = []
-  const visibleActivities = (featureId: string | null) =>
-    Object.values(roadmap.activities)
-      .filter((activity) => activity.featureId === featureId)
-      .filter((activity) => teamFilter === null || activity.teamId === teamFilter)
-      .sort(byStartThenName)
-
-  for (const epic of Object.values(roadmap.epics)) {
-    rows.push({ kind: 'epic', epic })
-    if (collapsedIds.has(epic.id)) continue
-
-    const features = Object.values(roadmap.features).filter((feature) => feature.epicId === epic.id)
-    for (const feature of features) {
-      rows.push({ kind: 'feature', feature, epic })
-      if (collapsedIds.has(feature.id)) continue
-
-      for (const activity of visibleActivities(feature.id)) {
-        rows.push(activityRow(roadmap, activity, 'epic'))
-      }
-    }
-  }
-
-  const ungrouped = visibleActivities(null)
-  if (ungrouped.length > 0) {
-    rows.push({ kind: 'ungrouped' })
-    if (!collapsedIds.has(UNGROUPED_ID)) {
-      for (const activity of ungrouped) rows.push(activityRow(roadmap, activity, 'epic'))
-    }
-  }
+  const activities = Object.values(roadmap.activities).filter(
+    (activity) => teamFilter === null || activity.teamId === teamFilter,
+  )
+  pushEpicTree(rows, roadmap, activities, collapsedIds, null, true)
   return rows
 }
 
@@ -136,9 +177,10 @@ export function lastUsedChunk(roadmap: Roadmap): number {
   }
   for (const milestone of Object.values(roadmap.milestones)) {
     const position = dateToChunkPosition(milestone.date, roadmap.settings.startMonth, roadmap.settings.sprintLength)
-    last = Math.max(last, Math.floor(position))
+    if (Number.isFinite(position)) last = Math.max(last, Math.floor(position))
   }
-  return last
+  // A milestone decades away must not make the grid draw thousands of empty sprints.
+  return Math.min(last, MAX_CHUNKS - 1)
 }
 
 /** A background that draws a faint vertical line at the start of every chunk. */

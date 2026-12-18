@@ -55,6 +55,33 @@ describe('planning a roadmap', () => {
     expect(sprintOne.className).toContain('bg-red-200')
   })
 
+  it('highlights the over-capacity sprint and the parts of activities that overload it', async () => {
+    const user = await createRoadmapWithActivity()
+
+    // 12 points in sprint 1 against a capacity of 10.
+    expect(screen.getByTitle('Over capacity: Alpha: 12 of 10 points')).toHaveTextContent('⚠')
+    expect(screen.getAllByTestId('overallocated-sprint')).toHaveLength(1)
+    const bar = screen.getByTitle('Build API has points in a sprint where the team is over capacity')
+    expect(bar.querySelectorAll('[data-overallocated]')).toHaveLength(1)
+
+    // Grouped by team, the stripe covers only that team's section.
+    await user.click(screen.getByRole('button', { name: 'Team' }))
+    const [stripe] = screen.getAllByTestId('overallocated-sprint')
+    // Rows: Alpha, Payments, Checkout, Build API, Alpha capacity.
+    expect(stripe.style.top).toBe('0px')
+    expect(stripe.style.height).toBe(`${5 * 36}px`)
+
+    // Back under capacity, every highlight goes away.
+    await user.click(screen.getByRole('button', { name: 'Build API' }))
+    const points = screen.getByLabelText('Points')
+    await user.clear(points)
+    await user.type(points, '8')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(screen.queryByTestId('overallocated-sprint')).not.toBeInTheDocument()
+    expect(screen.queryByTitle(/^Over capacity/)).not.toBeInTheDocument()
+    expect(screen.getByTitle('Build API').querySelector('[data-overallocated]')).toBeNull()
+  })
+
   it('undoes and redoes changes', async () => {
     const user = await createRoadmapWithActivity()
 
@@ -194,16 +221,44 @@ describe('history', () => {
   })
 })
 
+describe('activity colours', () => {
+  it('gives a new activity a colour, which can be changed in its form', async () => {
+    const user = await createRoadmapWithActivity()
+    const bar = screen.getByTitle(/^Build API/)
+    const handle = () => bar.firstElementChild as HTMLElement
+    expect(handle().style.backgroundColor).toMatch(/^rgb\(/)
+
+    await user.click(screen.getByRole('button', { name: 'Build API' }))
+    fireEvent.input(screen.getByLabelText('Colour'), { target: { value: '#112233' } })
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(handle().style.backgroundColor).toBe('rgb(17, 34, 51)')
+  })
+})
+
 describe('grouping by team', () => {
-  it('shows activities under their team', async () => {
+  it('shows activities under their team, still under their epic and feature', async () => {
     const user = await createRoadmapWithActivity()
     await user.click(screen.getByRole('button', { name: 'Team' }))
 
     expect(screen.getByRole('button', { name: 'Team' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByText('1 activity')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Payments' })).not.toBeInTheDocument()
-    expect(screen.getByTitle('Payments › Checkout')).toHaveTextContent('Checkout')
-    expect(screen.getAllByRole('button', { name: 'Build API' }).length).toBeGreaterThan(0)
+    const labels = Array.from(document.querySelectorAll('[data-row-label]'), (label) => label.textContent)
+    expect(labels.findIndex((text) => text?.includes('Alpha'))).toBe(0)
+    expect(labels.findIndex((text) => text?.includes('Payments'))).toBe(1)
+    expect(labels.findIndex((text) => text?.includes('Checkout'))).toBe(2)
+    expect(labels.findIndex((text) => text?.includes('Build API'))).toBe(3)
+  })
+
+  it("ends each team's section with its capacity row, instead of listing capacity at the bottom", async () => {
+    const user = await createRoadmapWithActivity()
+    await user.click(screen.getByRole('button', { name: 'Team' }))
+
+    const labels = Array.from(document.querySelectorAll('[data-row-label]'), (label) => label.textContent ?? '')
+    expect(labels.at(-1)).toContain('Alpha')
+    expect(labels.at(-1)).toContain('capacity')
+    expect(labels.filter((text) => text.includes('capacity'))).toHaveLength(1)
+    expect(labels.findIndex((text) => text.includes('capacity'))).toBe(labels.findIndex((text) => text.includes('Build API')) + 1)
   })
 
   it('preselects the team when drawing on a team row', async () => {
@@ -213,5 +268,44 @@ describe('grouping by team', () => {
     dragAcrossTimeline(1, 2, 0)
     expect(screen.getByLabelText('Team')).toHaveDisplayValue('Alpha')
     expect(screen.getByLabelText('Epic')).toHaveDisplayValue('None')
+  })
+})
+
+describe('damaged roadmaps', () => {
+  async function servicesWithDamagedRoadmap() {
+    const user = userEvent.setup()
+    const { services, unmount } = renderApp()
+    await user.type(await screen.findByPlaceholderText('e.g. Platform 2027'), 'Tampered plan')
+    await user.click(screen.getByRole('button', { name: 'Create roadmap' }))
+    await screen.findByRole('button', { name: '+ Activity' })
+    unmount()
+
+    // Change the stored data behind the app's back, as another program or extension could.
+    const [summary] = await services.roadmapRepository.list()
+    const document = structuredClone(await services.roadmapRepository.get(summary.id))!
+    document.branches.main.roadmap.activities.evil = {
+      id: 'evil', featureId: null, teamId: 'gone', name: 'Evil', startChunk: 0, chunkSpan: 1e9, totalPoints: 1, manualAllocation: null, color: '#3366aa',
+    }
+    await services.roadmapRepository.save(document)
+    return { user, services, id: summary.id }
+  }
+
+  it('shows an error instead of opening the remembered roadmap, and forgets it on the way back', async () => {
+    const { user, services } = await servicesWithDamagedRoadmap()
+    renderApp(services)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('This roadmap cannot be opened')
+    await user.click(screen.getByRole('button', { name: 'Back to roadmaps' }))
+
+    expect(await screen.findByText('Damaged roadmap')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Open' })).not.toBeInTheDocument()
+    expect((await services.preferencesRepository.load()).lastRoadmapId).toBe('')
+  })
+
+  it('never saves over the damaged data', async () => {
+    const { services, id } = await servicesWithDamagedRoadmap()
+    renderApp(services)
+    await screen.findByRole('alert')
+    await expect(services.roadmapRepository.get(id)).rejects.toThrow('activities.evil')
   })
 })

@@ -1,15 +1,13 @@
 import { createId } from '../domain/ids'
-import { ImportError } from '../exchange/exportFormat'
-import { validateRoadmapData } from '../exchange/validate'
-import { COLLECTION_NAMES } from '../domain/types'
-import { applyChanges, changesMatchRoadmap, type EntityChange } from '../history/changes'
+import { BrokenReferenceError, ImportError } from '../exchange/exportFormat'
+import { validateChanges, validateRoadmapData } from '../exchange/validate'
+import { applyChanges, changesMatchRoadmap } from '../history/changes'
 import type { HistoryEntry } from '../history/history'
 import type { WorkspaceAction } from '../state/workspaceReducer'
 import type { WorkspaceSync } from '../state/WorkspaceSync'
+import { getOwn } from '../shared/ownKeys'
 import type { MessageLink } from './MessageLink'
 import { hasType, REPLAYED_ACTION_TYPES, type GuestMessage, type HostMessage } from './messages'
-
-const VALID_TARGETS = new Set<string>(['settings', ...COLLECTION_NAMES])
 
 type HostWorkspace = Pick<WorkspaceSync, 'getDocument' | 'applyAction'>
 
@@ -77,8 +75,18 @@ export class HostSession {
 
   private handleProposedEdit(link: MessageLink, branchId: unknown, entry: unknown) {
     const guestName = this.guests.get(link)
-    const branch = typeof branchId === 'string' ? this.workspace.getDocument().branches[branchId] : undefined
+    const branch = typeof branchId === 'string' ? getOwn(this.workspace.getDocument().branches, branchId) : undefined
     if (!guestName || !branch || !isEntryShaped(entry)) return
+
+    // The entry is stored in the host's history and undo or redo applies its changes again later,
+    // so every change is checked in full, not just the roadmap they produce.
+    try {
+      validateChanges(entry.changes)
+    } catch (error) {
+      if (!(error instanceof ImportError)) throw error
+      this.reject(link, 'That change was not valid and was ignored.')
+      return
+    }
 
     if (!changesMatchRoadmap(branch.roadmap, entry.changes)) {
       this.reject(link, 'Someone else changed the same item first. Your view has been refreshed.')
@@ -88,6 +96,11 @@ export class HostSession {
     try {
       validateRoadmapData(applyChanges(branch.roadmap, entry.changes))
     } catch (error) {
+      if (error instanceof BrokenReferenceError) {
+        // Usually a race: the guest used an item someone else had just deleted.
+        this.reject(link, 'That change used an item that no longer exists, so it was ignored. Your view has been refreshed.')
+        return
+      }
       if (!(error instanceof ImportError)) throw error
       this.reject(link, 'That change was not valid and was ignored.')
       return
@@ -107,7 +120,7 @@ export class HostSession {
 
   private handleUndoRedo(link: MessageLink, type: 'undo' | 'redo', branchId: unknown) {
     const guestName = this.guests.get(link)
-    if (!guestName || typeof branchId !== 'string' || !this.workspace.getDocument().branches[branchId]) return
+    if (!guestName || typeof branchId !== 'string' || !getOwn(this.workspace.getDocument().branches, branchId)) return
 
     const metadata = { id: createId(), timestamp: new Date().toISOString(), author: guestName }
     this.workspace.applyAction({ type, branchId, metadata })
@@ -141,10 +154,5 @@ export class HostSession {
 
 function isEntryShaped(value: unknown): value is HistoryEntry {
   if (typeof value !== 'object' || value === null) return false
-  const entry = value as { description?: unknown; changes?: unknown }
-  return (
-    typeof entry.description === 'string' &&
-    Array.isArray(entry.changes) &&
-    entry.changes.every((change: Partial<EntityChange>) => VALID_TARGETS.has(String(change?.collection)) && typeof change.id === 'string')
-  )
+  return typeof (value as { description?: unknown }).description === 'string'
 }

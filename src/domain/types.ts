@@ -46,6 +46,8 @@ export interface Activity {
   totalPoints: number
   /** Points per chunk entered by hand. When null, points are split evenly across the span. */
   manualAllocation: number[] | null
+  /** Bar colour, as #rrggbb. Random for a new activity until changed by hand. */
+  color: string
 }
 
 export interface Dependency {

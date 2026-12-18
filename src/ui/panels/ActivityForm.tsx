@@ -7,8 +7,10 @@ import {
   type ActivityPlacement,
 } from '../../domain/operations/activities'
 import { resolveCategory, type ActivityCategory, type CategoryChoice } from '../../domain/operations/categories'
+import { randomActivityColor } from '../../domain/activityColors'
 import type { Roadmap } from '../../domain/types'
 import { useRoadmap, useWorkspaceActions } from '../../state/WorkspaceContext'
+import { Button } from '../common/Button'
 import { ErrorMessage, Field, NumberInput, SelectInput, TextInput } from '../common/fields'
 import { nextEpicColor } from '../common/options'
 import { lastUsedChunk } from '../roadmap/layout'
@@ -86,6 +88,7 @@ function ActivityDetailsForm({ roadmap, activityId, draft, onDone }: ActivityDet
   const startEpic = startEpicId && roadmap.epics[startEpicId] ? startEpicId : NONE
 
   const [name, setName] = useState(existing?.name ?? '')
+  const [color, setColor] = useState(() => existing?.color ?? randomActivityColor())
   const draftTeamId = draft?.teamId && roadmap.teams[draft.teamId] ? draft.teamId : null
   const [teamId, setTeamId] = useState(existing?.teamId ?? draftTeamId ?? firstTeamId)
   const [category, setCategory] = useState<CategoryFields>({
@@ -137,7 +140,7 @@ function ActivityDetailsForm({ roadmap, activityId, draft, onDone }: ActivityDet
     }
     const result = perform(existing ? `Updated activity "${name}"` : `Added activity "${name}"`, (r) => {
       const resolved = resolveCategory(r, activityCategory)
-      const details = { name, teamId, featureId: resolved.featureId }
+      const details = { name, teamId, color, featureId: resolved.featureId }
       return existing
         ? placeActivity(updateActivityDetails(resolved.roadmap, existing.id, details), existing.id, placement)
         : addActivity(resolved.roadmap, details, placement)
@@ -185,6 +188,14 @@ function ActivityDetailsForm({ roadmap, activityId, draft, onDone }: ActivityDet
       <Field label="Team">
         <SelectInput value={teamId} options={teamOptions} onChange={setTeamId} />
       </Field>
+      <div className="flex items-end gap-2">
+        <Field label="Colour">
+          <input type="color" value={color} onChange={(event) => setColor(event.target.value)} className="h-8 w-16" />
+        </Field>
+        <Button variant="ghost" onClick={() => setColor(randomActivityColor())}>
+          Random colour
+        </Button>
+      </div>
       <Field label="Start sprint">
         <SelectInput
           value={String(placement.startChunk)}
