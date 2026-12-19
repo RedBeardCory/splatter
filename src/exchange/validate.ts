@@ -1,4 +1,5 @@
 import { isHexColor } from '../domain/activityColors'
+import { MAX_ORDER } from '../domain/activityOrder'
 import { findOrphans } from '../domain/integrity'
 import { fitsTimeline, isChunkIndex, MAX_CHUNKS, MAX_YEAR, MIN_YEAR } from '../domain/limits'
 import { COLLECTION_NAMES, type CollectionName, type Roadmap } from '../domain/types'
@@ -114,6 +115,10 @@ const ENTITY_CHECKS: Record<CollectionName, EntityCheck> = {
     if (activity.featureId !== null) requireString(activity, 'featureId', path)
     for (const field of ['startChunk', 'chunkSpan', 'totalPoints']) requireWholeNumber(activity, field, path)
     if (!isHexColor(activity.color)) fail(`${path}.color`, 'a colour like #336699')
+    if (activity.order !== undefined) {
+      requireNumber(activity, 'order', path)
+      if (Math.abs(activity.order as number) > MAX_ORDER) fail(`${path}.order`, `a number between -${MAX_ORDER} and ${MAX_ORDER}`)
+    }
     if (!fitsTimeline(activity.startChunk as number, activity.chunkSpan as number)) {
       fail(`${path}.chunkSpan`, `at least 1, ending before sprint ${MAX_CHUNKS}`)
     }

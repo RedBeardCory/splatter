@@ -1,4 +1,5 @@
 import { isHexColor } from '../activityColors'
+import { MAX_ORDER, activitiesInGroup, activityOrder, orderAtEndOfGroup, orderGroup } from '../activityOrder'
 import { sum } from '../allocation'
 import { createId } from '../ids'
 import { MAX_CHUNKS } from '../limits'
@@ -42,6 +43,7 @@ export function addActivity(roadmap: Roadmap, details: ActivityDetails, placemen
     totalPoints: toWholeNumber(placement.totalPoints, 0),
     manualAllocation: null,
     color: requireColor(details.color),
+    order: orderAtEndOfGroup(roadmap, orderGroup(roadmap, details.featureId)),
   }
   return putEntity(roadmap, 'activities', activity)
 }
@@ -51,13 +53,54 @@ export function updateActivityDetails(roadmap: Roadmap, activityId: string, deta
   if (details.featureId !== null) requireEntity(roadmap, 'features', details.featureId)
   requireEntity(roadmap, 'teams', details.teamId)
 
+  // Its place is only meaningful among the activities it was listed with, so moving it to another
+  // feature puts it last there.
+  const newGroup = orderGroup(roadmap, details.featureId)
+  const changedGroup = newGroup !== orderGroup(roadmap, activity.featureId)
+
   return putEntity(roadmap, 'activities', {
     ...activity,
     name: requireName(details.name),
     featureId: details.featureId,
     teamId: details.teamId,
     color: requireColor(details.color),
+    ...(changedGroup ? { order: orderAtEndOfGroup(roadmap, newGroup, activity.id) } : {}),
   })
+}
+
+/**
+ * Lists the activity directly after `afterId`, or first when that is null, among the activities
+ * under the same feature (or all the ungrouped ones). Only the activity moves, unless the orders in
+ * the group have run out of room or tie, when the whole group is renumbered. A team view hides the
+ * other teams' activities: `afterId` is then the activity above it that is shown.
+ */
+export function reorderActivity(roadmap: Roadmap, activityId: string, afterId: string | null): Roadmap {
+  const activity = requireEntity(roadmap, 'activities', activityId)
+  const group = activitiesInGroup(roadmap, orderGroup(roadmap, activity.featureId))
+  const siblings = group.filter((other) => other.id !== activityId)
+
+  let index = 0
+  if (afterId !== null) {
+    const afterIndex = siblings.findIndex((other) => other.id === afterId)
+    if (afterIndex < 0) throw new DomainError('An activity can only be moved among the ones listed with it')
+    index = afterIndex + 1
+  }
+  if (group.findIndex((other) => other.id === activityId) === index) return roadmap
+
+  const above = siblings[index - 1]
+  const below = siblings[index]
+  const between = above && below ? (activityOrder(above) + activityOrder(below)) / 2 : above ? activityOrder(above) + 1 : below ? activityOrder(below) - 1 : 0
+  const fits =
+    Math.abs(between) <= MAX_ORDER && (!above || between > activityOrder(above)) && (!below || between < activityOrder(below))
+  if (fits) return putEntity(roadmap, 'activities', { ...activity, order: between })
+
+  // No value fits between the neighbours: number the whole group again, in the new order.
+  const sequence = [...siblings.slice(0, index), activity, ...siblings.slice(index)]
+  const activities = { ...roadmap.activities }
+  sequence.forEach((member, position) => {
+    if (member.order !== position) activities[member.id] = { ...member, order: position }
+  })
+  return { ...roadmap, activities }
 }
 
 /** Moves the activity to a new start chunk. Its per-chunk allocation moves with it. */

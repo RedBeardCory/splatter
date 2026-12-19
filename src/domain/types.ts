@@ -48,6 +48,12 @@ export interface Activity {
   manualAllocation: number[] | null
   /** Bar colour, as #rrggbb. Random for a new activity until changed by hand. */
   color: string
+  /**
+   * Position among the activities listed under the same feature, lowest first. Set by dragging an
+   * activity to a new place. Missing (activities from before ordering existed) counts as 0, and
+   * activities with the same value are listed by start sprint, then name.
+   */
+  order?: number
 }
 
 export interface Dependency {

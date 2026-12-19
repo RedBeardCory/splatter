@@ -2,7 +2,8 @@ import { useMemo, useRef, useState } from 'react'
 import { findOverallocations } from '../../domain/capacity'
 import { findActivitiesWithWarnings } from '../../domain/dependencyRules'
 import type { Grouping } from '../../persistence/preferences'
-import { useRoadmap } from '../../state/WorkspaceContext'
+import { reorderActivity } from '../../domain/operations/activities'
+import { useRoadmap, useWorkspaceActions } from '../../state/WorkspaceContext'
 import { CapacityRow, CapacitySection } from './CapacitySection'
 import { DependencyLines } from './DependencyLines'
 import { HierarchyRow } from './HierarchyRow'
@@ -12,6 +13,7 @@ import type { NewActivityDraft, PanelState } from './panelState'
 import { TimelineHeader } from './TimelineHeader'
 import { useInfiniteChunks } from './useInfiniteChunks'
 import { useRangeSelect, type RangeSelection } from './useRangeSelect'
+import type { RowReorder } from './useRowReorder'
 
 interface RoadmapGridProps {
   teamFilter: string | null
@@ -23,6 +25,7 @@ interface RoadmapGridProps {
 
 export function RoadmapGrid({ teamFilter, grouping, pendingDraft, onOpenPanel }: RoadmapGridProps) {
   const roadmap = useRoadmap()
+  const { perform } = useWorkspaceActions()
   const scrollRef = useRef<HTMLDivElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
   const [submittedSelection, setSubmittedSelection] = useState<{ selection: RangeSelection; draft: NewActivityDraft } | null>(
@@ -58,6 +61,29 @@ export function RoadmapGrid({ teamFilter, grouping, pendingDraft, onOpenPanel }:
     if (row.kind === 'activity') activityRows.set(row.activity.id, index)
     rowIndexes.set(rowId(row), index)
   })
+
+  // Activities shown one after another under the same heading can be reordered with each other.
+  const reorders = new Map<string, RowReorder>()
+  for (let start = 0; start < rows.length; start++) {
+    if (rows[start].kind !== 'activity') continue
+    let end = start
+    while (rows[end + 1]?.kind === 'activity') end++
+    const activities = rows.slice(start, end + 1).flatMap((row) => (row.kind === 'activity' ? [row.activity] : []))
+    if (activities.length > 1) {
+      activities.forEach((activity, index) => {
+        reorders.set(activity.id, {
+          index,
+          count: activities.length,
+          onMove(toIndex) {
+            // The activity that will be above it, once it has left its place.
+            const above = activities.filter((other) => other.id !== activity.id)[toIndex - 1]
+            perform(`Reordered "${activity.name}"`, (current) => reorderActivity(current, activity.id, above?.id ?? null))
+          },
+        })
+      })
+    }
+    start = end
+  }
 
   // A red stripe down each over-capacity sprint. Grouped by team it covers only that team's section,
   // from its heading to its capacity row; otherwise teams are mixed together, so it runs the full height.
@@ -140,6 +166,7 @@ export function RoadmapGrid({ teamFilter, grouping, pendingDraft, onOpenPanel }:
                 isCollapsed={collapsedIds.has(id)}
                 hasWarning={activitiesWithWarnings.has(id)}
                 overallocatedChunks={chunksByActivity.get(id)}
+                reorder={reorders.get(id)}
                 onToggleCollapsed={toggleCollapsed}
                 onOpenPanel={onOpenPanel}
               />
