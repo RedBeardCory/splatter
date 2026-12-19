@@ -3,6 +3,7 @@ import type { Roadmap } from '../../domain/types'
 import { ActivityBar } from './ActivityBar'
 import { CHUNK_GRID_BACKGROUND, LABEL_WIDTH, ROW_HEIGHT, UNGROUPED_COLOR, rowId, type GridRow } from './layout'
 import type { PanelState } from './panelState'
+import { useRowReorder, type RowReorder } from './useRowReorder'
 
 /** Capacity rows are drawn by CapacityRow instead. */
 type HierarchyGridRow = Exclude<GridRow, { kind: 'capacity' }>
@@ -13,6 +14,8 @@ interface HierarchyRowProps {
   isCollapsed: boolean
   hasWarning: boolean
   overallocatedChunks?: ReadonlySet<number>
+  /** For an activity row: its place among the rows it can be reordered with, if there is more than one. */
+  reorder?: RowReorder
   onToggleCollapsed(id: string): void
   onOpenPanel(panel: PanelState): void
 }
@@ -23,40 +26,61 @@ export function HierarchyRow({
   isCollapsed,
   hasWarning,
   overallocatedChunks,
+  reorder,
   onToggleCollapsed,
   onOpenPanel,
 }: HierarchyRowProps) {
+  const reordering = useRowReorder(reorder)
+  const dragging = reordering?.isDragging ?? false
+  const moved = reordering ? reordering.targetIndex - (reorder?.index ?? 0) : 0
+
   return (
-    <div className="flex border-b border-slate-100" style={{ height: ROW_HEIGHT }}>
+    // The row follows the pointer while it is dragged, so the drop line sits in a wrapper that stays put.
+    <div className="relative" style={{ height: ROW_HEIGHT, zIndex: dragging ? 30 : undefined }}>
       <div
-        data-row-label
-        className="group sticky left-0 z-20 flex shrink-0 items-center gap-1 border-r border-slate-200 bg-white pr-2 text-sm"
-        style={{ width: LABEL_WIDTH }}
+        className={`relative flex border-b border-slate-100 ${dragging ? 'bg-white shadow-md ring-1 ring-indigo-300' : ''}`}
+        style={{ height: ROW_HEIGHT, transform: dragging ? `translateY(${reordering?.offset}px)` : undefined }}
       >
-        <RowLabel
-          row={row}
-          roadmap={roadmap}
-          isCollapsed={isCollapsed}
-          onToggleCollapsed={onToggleCollapsed}
-          onOpenPanel={onOpenPanel}
-        />
-      </div>
-      <div className="relative flex-1" style={CHUNK_GRID_BACKGROUND}>
-        {row.kind === 'activity' && (
-          <ActivityBar
-            activity={row.activity}
-            color={row.activity.color}
-            hasWarning={hasWarning}
-            overallocatedChunks={overallocatedChunks}
-            onSelect={() => onOpenPanel({ kind: 'activity', activityId: row.activity.id })}
+        <div
+          data-row-label
+          className="group sticky left-0 z-20 flex shrink-0 items-center gap-1 border-r border-slate-200 bg-white pr-2 text-sm"
+          style={{ width: LABEL_WIDTH }}
+        >
+          <RowLabel
+            row={row}
+            roadmap={roadmap}
+            isCollapsed={isCollapsed}
+            reordering={reordering}
+            onToggleCollapsed={onToggleCollapsed}
+            onOpenPanel={onOpenPanel}
           />
-        )}
+        </div>
+        <div className="relative flex-1" style={CHUNK_GRID_BACKGROUND}>
+          {row.kind === 'activity' && (
+            <ActivityBar
+              activity={row.activity}
+              color={row.activity.color}
+              hasWarning={hasWarning}
+              overallocatedChunks={overallocatedChunks}
+              onSelect={() => onOpenPanel({ kind: 'activity', activityId: row.activity.id })}
+            />
+          )}
+        </div>
       </div>
+      {moved !== 0 && (
+        <div
+          data-testid="reorder-drop-line"
+          className="pointer-events-none absolute right-0 left-0 z-40 h-0.5 bg-indigo-500"
+          style={{ top: (moved > 0 ? moved + 1 : moved) * ROW_HEIGHT - 1 }}
+        />
+      )}
     </div>
   )
 }
 
-type RowLabelProps = Omit<HierarchyRowProps, 'hasWarning' | 'overallocatedChunks'>
+type RowLabelProps = Omit<HierarchyRowProps, 'hasWarning' | 'overallocatedChunks' | 'reorder'> & {
+  reordering: ReturnType<typeof useRowReorder>
+}
 
 /** Rows inside a team section sit one level deeper than the team row. */
 function TeamIndent({ row }: { row: HierarchyGridRow }) {
@@ -73,7 +97,7 @@ function RowLabel(props: RowLabelProps) {
   )
 }
 
-function RowContent({ row, roadmap, isCollapsed, onToggleCollapsed, onOpenPanel }: RowLabelProps) {
+function RowContent({ row, roadmap, isCollapsed, reordering, onToggleCollapsed, onOpenPanel }: RowLabelProps) {
   if (row.kind === 'epic') {
     return (
       <>
@@ -160,7 +184,9 @@ function RowContent({ row, roadmap, isCollapsed, onToggleCollapsed, onOpenPanel 
   const indent = row.epic ? 'w-12' : 'w-5'
   return (
     <>
-      <span className={`${indent} shrink-0`} />
+      <span className={`${indent} flex shrink-0 justify-end`}>
+        {reordering && <ReorderHandle name={row.activity.name} reordering={reordering} />}
+      </span>
       <button
         type="button"
         className="flex-1 truncate text-left text-slate-700 hover:underline"
@@ -183,6 +209,21 @@ function RowContent({ row, roadmap, isCollapsed, onToggleCollapsed, onOpenPanel 
         <span className="shrink-0 text-xs text-slate-500">{row.activity.totalPoints} pts</span>
       )}
     </>
+  )
+}
+
+function ReorderHandle({ name, reordering }: { name: string; reordering: NonNullable<ReturnType<typeof useRowReorder>> }) {
+  return (
+    <button
+      ref={reordering.handleRef}
+      type="button"
+      aria-label={`Reorder ${name}`}
+      title="Drag up or down to reorder (or use the arrow keys)"
+      className={`w-4 shrink-0 touch-none rounded text-xs leading-none text-slate-400 hover:bg-slate-100 hover:text-slate-600 focus:opacity-100 focus-visible:outline-2 focus-visible:outline-indigo-500 pointer-coarse:w-6 pointer-coarse:opacity-100 ${reordering.isDragging ? 'cursor-grabbing opacity-100' : 'cursor-grab opacity-0 group-hover:opacity-100'}`}
+      {...reordering.handleProps}
+    >
+      ⋮⋮
+    </button>
   )
 }
 

@@ -17,6 +17,7 @@ npm run build      # production build in dist/ (static files, host anywhere)
 - **Chunks**: the timeline is split into weekly or fortnightly sprints. There are no start/end dates; a roadmap only has a starting month, used to draw an approximate month header and place milestones.
 - **Epic > Feature > Activity**: each activity belongs to one team and spans one or more sprints. Its points are split evenly across those sprints unless you override the split.
 - **Capacity**: story points per sprint per team (set it to the team's velocity). A team default applies unless overridden for a single sprint. Each cell turns amber above 80% and red above 100%.
+- **Order**: activities under a feature (or in the ungrouped section) are listed in the order you give them. Drag the ⋮⋮ handle on a row up or down, or focus it and use the arrow keys (Home and End jump to the top and bottom). The order is shared by both groupings: grouped by team, it applies within each team. New activities go last, and activities saved before this existed keep their start-sprint order until you move one.
 - **Dependencies**: an activity that starts before its predecessor finishes gets a red outline and a dashed red arrow.
 - **Branches**: fork main to try a plan out, then commit it back. Items changed on both sides are shown as conflicts for you to resolve.
 - **History**: every change is logged with author and time. Undo/redo (Ctrl+Z / Ctrl+Shift+Z) survive reloads.

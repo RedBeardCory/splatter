@@ -1,3 +1,4 @@
+import { compareActivities } from '../../domain/activityOrder'
 import { getLastChunk } from '../../domain/allocation'
 import { MAX_CHUNKS } from '../../domain/limits'
 import { dateToChunkPosition } from '../../domain/timelineScale'
@@ -68,10 +69,6 @@ export function rowCategory(row: GridRow | undefined, roadmap: Roadmap): RowCate
   return { epicId: feature?.epicId ?? null, featureId: feature?.id ?? null, teamId: row.activity.teamId }
 }
 
-function byStartThenName(a: Activity, b: Activity): number {
-  return a.startChunk - b.startChunk || a.name.localeCompare(b.name)
-}
-
 /** The activity's row, with the epic and feature it sits under (if any) looked up for display. */
 function activityRow(roadmap: Roadmap, activity: Activity, groupedBy: Grouping): GridRow {
   const feature = activity.featureId ? (roadmap.features[activity.featureId] ?? null) : null
@@ -94,7 +91,7 @@ function pushEpicTree(
 ): void {
   const groupedBy: Grouping = teamId === null ? 'epic' : 'team'
   const activitiesOf = (featureId: string | null) =>
-    activities.filter((activity) => activity.featureId === featureId).sort(byStartThenName)
+    activities.filter((activity) => activity.featureId === featureId).sort(compareActivities)
 
   for (const epic of Object.values(roadmap.epics)) {
     const features = Object.values(roadmap.features)
@@ -120,7 +117,7 @@ function pushEpicTree(
     const feature = activity.featureId ? roadmap.features[activity.featureId] : undefined
     return feature !== undefined && Object.hasOwn(roadmap.epics, feature.epicId)
   }
-  const ungrouped = activities.filter((activity) => !isUnderEpic(activity)).sort(byStartThenName)
+  const ungrouped = activities.filter((activity) => !isUnderEpic(activity)).sort(compareActivities)
   if (ungrouped.length > 0) {
     const ungroupedRow: GridRow = { kind: 'ungrouped', teamId }
     rows.push(ungroupedRow)
