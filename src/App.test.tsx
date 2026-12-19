@@ -309,3 +309,29 @@ describe('damaged roadmaps', () => {
     await expect(services.roadmapRepository.get(id)).rejects.toThrow('activities.evil')
   })
 })
+
+describe('roadmaps saved by a newer version of the app', () => {
+  it('asks to reload instead of calling the roadmap damaged, and offers no delete', async () => {
+    const user = userEvent.setup()
+    const { services, unmount } = renderApp()
+    await user.type(await screen.findByPlaceholderText('e.g. Platform 2027'), 'Future plan')
+    await user.click(screen.getByRole('button', { name: 'Create roadmap' }))
+    await screen.findByRole('button', { name: '+ Activity' })
+    unmount()
+
+    // As if another window, already updated, saved it in a newer format.
+    const [summary] = await services.roadmapRepository.list()
+    const document = structuredClone(await services.roadmapRepository.get(summary.id))!
+    await services.roadmapRepository.save({ ...document, schemaVersion: document.schemaVersion + 1 })
+    renderApp(services)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Splatter needs to update')
+    expect(screen.getByRole('button', { name: 'Reload' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Back to roadmaps' }))
+
+    expect(await screen.findByText('Roadmap from a newer version')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument()
+    // Still remembered, so it opens by itself once the app has updated.
+    expect((await services.preferencesRepository.load()).lastRoadmapId).toBe(summary.id)
+  })
+})

@@ -1,5 +1,6 @@
 import type { RoadmapDocument } from '../document/roadmapDocument'
 import { openDatabase } from './database'
+import { requestPersistentStorage } from './persistentStorage'
 import type { RoadmapRepository, RoadmapSummary } from './RoadmapRepository'
 import { readStoredDocument, summariseStored } from './storedDocument'
 import { newestFirst } from './summaries'
@@ -21,6 +22,7 @@ export class IndexedDbRoadmapRepository implements RoadmapRepository {
   async save(document: RoadmapDocument): Promise<void> {
     const database = await openDatabase()
     await database.put('roadmaps', document)
+    requestPersistentStorage()
   }
 
   async delete(id: string): Promise<void> {

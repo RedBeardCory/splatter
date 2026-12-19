@@ -1,4 +1,5 @@
 import type { RoadmapSummary } from '../../persistence/RoadmapRepository'
+import { reloadToUpdate } from '../app/reloadToUpdate'
 import { Button } from '../common/Button'
 
 interface RoadmapListProps {
@@ -18,7 +19,9 @@ export function RoadmapList({ roadmaps, onOpen, onDelete }: RoadmapListProps) {
         <li key={summary.id} className="flex items-center gap-3 px-4 py-3">
           <button type="button" className="flex-1 text-left" disabled={summary.damaged} onClick={() => onOpen(summary.id)}>
             <span className="block font-medium text-slate-800">{summary.name}</span>
-            {summary.damaged ? (
+            {summary.newerVersion ? (
+              <span className="text-xs text-amber-700">Saved by a newer version of Splatter. Reload the app to update it and open this roadmap.</span>
+            ) : summary.damaged ? (
               <span className="text-xs text-red-600">The saved data is damaged, so this roadmap cannot be opened.</span>
             ) : (
               <span className="text-xs text-slate-500">
@@ -28,9 +31,14 @@ export function RoadmapList({ roadmaps, onOpen, onDelete }: RoadmapListProps) {
             )}
           </button>
           {!summary.damaged && <Button onClick={() => onOpen(summary.id)}>Open</Button>}
-          <Button variant="ghost" onClick={() => onDelete(summary)}>
-            Delete
-          </Button>
+          {summary.newerVersion ? (
+            // Not offered for deletion: it is not damaged, only too new for this copy of the app.
+            <Button onClick={() => void reloadToUpdate()}>Reload</Button>
+          ) : (
+            <Button variant="ghost" onClick={() => onDelete(summary)}>
+              Delete
+            </Button>
+          )}
         </li>
       ))}
     </ul>

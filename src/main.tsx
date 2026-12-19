@@ -6,6 +6,7 @@ import { IndexedDbRoadmapRepository } from './persistence/IndexedDbRoadmapReposi
 import { IndexedDbPreferencesRepository } from './persistence/preferences'
 import { PreferencesProvider } from './state/PreferencesProvider'
 import { ServicesContext, type Services } from './state/ServicesContext'
+import { UpdatePrompt } from './ui/app/UpdatePrompt'
 
 const services: Services = {
   roadmapRepository: new IndexedDbRoadmapRepository(),
@@ -17,6 +18,7 @@ createRoot(document.getElementById('root')!).render(
     <ServicesContext value={services}>
       <PreferencesProvider>
         <App />
+        <UpdatePrompt />
       </PreferencesProvider>
     </ServicesContext>
   </StrictMode>,

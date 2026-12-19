@@ -3,7 +3,7 @@ import { createRoadmapDocument, type RoadmapDocument } from '../document/roadmap
 import { CURRENT_SCHEMA_VERSION } from '../document/roadmapDocument'
 import { makeActivity, roadmapWith } from '../test/builders'
 import { InMemoryRoadmapRepository } from './InMemoryRoadmapRepository'
-import { DamagedRoadmapError } from './storedDocument'
+import { DamagedRoadmapError, NewerVersionRoadmapError } from './storedDocument'
 
 function storedDocument(id = 'doc'): RoadmapDocument {
   const document = createRoadmapDocument(id, { name: 'Stored', sprintLength: 'weekly', startMonth: { year: 2027, month: 1 } }, '2027-01-01T00:00:00Z')
@@ -38,7 +38,6 @@ describe('reading stored roadmaps', () => {
     ['an active branch that does not exist', (d: Record<string, any>) => (d.activeBranchId = 'gone')],
     ['an undo stack naming a missing entry', (d: Record<string, any>) => (d.branches.main.history.undoStack = ['gone'])],
     ['no schema version', (d: Record<string, any>) => delete d.schemaVersion],
-    ['a schema version from the future', (d: Record<string, any>) => (d.schemaVersion = CURRENT_SCHEMA_VERSION + 1)],
     ['a history change to "__proto__"', (d: Record<string, any>) => d.branches.main.history.entries.push({
       id: 'e1', kind: 'edit', timestamp: 'now', author: 'x', description: 'x',
       changes: [{ collection: 'teams', id: '__proto__', before: null, after: { id: '__proto__' } }],
@@ -59,6 +58,15 @@ describe('reading stored roadmaps', () => {
 
     await repository.delete('doc')
     expect(await repository.list()).toEqual([])
+  })
+
+  it('tells a roadmap from a newer version of the app apart from a damaged one, and does not change it', async () => {
+    const repository = await repositoryWithTampered((document) => (document.schemaVersion = CURRENT_SCHEMA_VERSION + 1))
+
+    await expect(repository.get('doc')).rejects.toThrow(NewerVersionRoadmapError)
+    expect(await repository.list()).toEqual([
+      { id: 'doc', name: 'Roadmap from a newer version', updatedAt: '', branchCount: 0, damaged: true, newerVersion: true },
+    ])
   })
 
   it('leaves out stored values without an id the app could use', async () => {
