@@ -2,6 +2,15 @@
   "name": "splatter",
   "private": true,
   "version": "0.0.0",
+  "description": "A simple, high-level roadmap planner that runs entirely in the browser.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RedBeardCory/splatter.git"
+  },
+  "engines": {
+    "node": ">=22"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",

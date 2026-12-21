@@ -1,0 +1,41 @@
+# Dependabot keeps dependencies up to date with weekly, grouped pull requests.
+# Security updates are separate: they open as soon as an advisory is published and
+# are not held back by the cooldown below.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    # Wait a few days after a release before proposing it, so broken or malicious
+    # releases have time to be found and pulled first.
+    cooldown:
+      default-days: 7
+      semver-major-days: 14
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: deps
+      prefix-development: deps-dev
+    groups:
+      # One PR for all minor and patch updates of runtime dependencies...
+      production:
+        dependency-type: production
+        update-types: [minor, patch]
+      # ...and one for build and test tooling. Major updates still get their own PRs.
+      development:
+        dependency-type: development
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ["*"]
