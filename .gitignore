@@ -25,3 +25,5 @@ dist-ssr
 
 # Cloudflare
 .wrangler
+# Your own deploy config: copy it from wrangler.example.jsonc
+wrangler.jsonc

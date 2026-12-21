@@ -12,6 +12,18 @@ npm run lint
 npm run build      # production build in dist/ (static files, host anywhere)
 ```
 
+## Deploying
+
+`npm run build` writes plain static files to `dist/`. Any static host works, as long as unknown paths fall back to `index.html` and the rules in `public/_headers` (or their equivalent) are applied.
+
+To deploy to Cloudflare Workers with `npm run deploy`, first copy the example config and set it up for your account:
+
+```sh
+cp wrangler.example.jsonc wrangler.jsonc   # git ignores wrangler.jsonc
+```
+
+By default it serves the app on `workers.dev`. The comments in the file show how to use a custom domain instead.
+
 ## Concepts
 
 - **Chunks**: the timeline is split into weekly or fortnightly sprints. There are no start/end dates; a roadmap only has a starting month, used to draw an approximate month header and place milestones.
@@ -40,3 +52,11 @@ npm run build      # production build in dist/ (static files, host anywhere)
 | `src/ui` | Components, grouped by screen or feature. |
 
 Every edit goes through `perform(description, operation)`. The operation is a pure function from `src/domain/operations`. The provider diffs the roadmap before and after it to make a history entry. Undo, merge and live sharing all reuse that same change format.
+
+## Contributing
+
+Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) to get started, and [SECURITY.md](SECURITY.md) to report a vulnerability. Splatter stays a client-side-only static app: please read [AGENTS.md](AGENTS.md) before proposing anything that would need a server.
+
+## License
+
+[MIT](LICENSE)

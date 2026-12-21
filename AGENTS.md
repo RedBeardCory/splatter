@@ -4,7 +4,7 @@
 
 This is a firm project rule. Everything runs in the user's browser, and the deployment is static files only:
 
-- **No server-side code.** No backend, API routes, server functions, SSR or SSG that needs a server at request time, and no code in the Cloudflare Worker. `wrangler.jsonc` serves `dist/` as assets and must keep having no `main` script.
+- **No server-side code.** No backend, API routes, server functions, SSR or SSG that needs a server at request time, and no code in the Cloudflare Worker. `wrangler.example.jsonc` (and the local `wrangler.jsonc` copied from it) serves `dist/` as assets and must keep having no `main` script.
 - **No server-side data.** Roadmaps and preferences live in the browser (IndexedDB). There are no accounts, databases or storage owned by the project (KV, D1, R2, Durable Objects, Supabase, Firebase and the like).
 - **Collaboration stays peer-to-peer.** Live sharing connects browsers directly over WebRTC, with codes swapped by hand or by QR. The public STUN server only helps peers find each other and never sees roadmap data. Don't add a signalling, relay or sync server.
 - **Static hosting only.** `npm run build` must produce files that work on any static host. Server config is limited to static rules such as `public/_headers` and single-page-app fallback.
