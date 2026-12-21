@@ -1,6 +1,6 @@
 import { defineConfig, minimal2023Preset } from '@vite-pwa/assets-generator/config'
 
-// The app icons, made from the favicon at build time by vite-plugin-pwa (see vite.config.ts),
+// The app icons, made from public/logo.png at build time by vite-plugin-pwa (see vite.config.ts),
 // which also adds their <link> tags to index.html and lists them in the web manifest.
 export default defineConfig({
   headLinkOptions: { preset: '2023' },
@@ -10,5 +10,5 @@ export default defineConfig({
     maskable: { ...minimal2023Preset.maskable, resizeOptions: { background: '#ffffff' } },
     apple: { ...minimal2023Preset.apple, resizeOptions: { background: '#ffffff' } },
   },
-  images: ['public/favicon.svg'],
+  images: ['public/logo.png'],
 })
